@@ -1,0 +1,70 @@
+--- a/Resources/Info.plist
++++ b/Resources/Info.plist
+@@ -5,7 +5,7 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>zh_CN</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>KuroCat</string>
++	<string>查理王吉他手</string>
+ 	<key>CFBundleDocumentTypes</key>
+ 	<array>
+ 		<dict>
+@@ -34,7 +34,7 @@
+ 	<key>CFBundleIconFile</key>
+ 	<string>AppIcon</string>
+ 	<key>CFBundleIdentifier</key>
+-	<string>com.chanke.kurocat</string>
++	<string>com.cavalierguitar.offline</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	<key>CFBundleName</key>
+--- a/Sources/AppDelegate.swift
++++ b/Sources/AppDelegate.swift
+@@ -178,10 +178,6 @@
+             }
+         }
+ 
+-        // Auto-check GitHub Releases for updates shortly after launch
+-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+-            self?.checkForUpdates(manual: false)
+-        }
+     }
+ 
+     func applicationWillTerminate(_ notification: Notification) {
+@@ -1342,7 +1338,7 @@
+     private var launchAgentURL: URL {
+         let dir = FileManager.default.homeDirectoryForCurrentUser
+             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+-        return dir.appendingPathComponent("com.chanke.kurocat.plist")
++        return dir.appendingPathComponent("com.cavalierguitar.offline.plist")
+     }
+ 
+     private func isAutoStartEnabled() -> Bool {
+@@ -1358,7 +1354,7 @@
+                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                 let appPath = Bundle.main.bundlePath
+                 let plist: [String: Any] = [
+-                    "Label": "com.chanke.kurocat",
++                    "Label": "com.cavalierguitar.offline",
+                     "ProgramArguments": ["/usr/bin/open", "-a", appPath],
+                     "RunAtLoad": true,
+                     "KeepAlive": false
+@@ -2096,7 +2092,18 @@
+         }.resume()
+     }
+ 
++    private func showOfflineEditionNotice() {
++        let alert = NSAlert()
++        alert.messageText = "查理王吉他手 · 离线分享版"
++        alert.informativeText = "此版本通过安装包更新。"
++        alert.runModal()
++    }
++
+     private func checkForUpdates(manual: Bool) {
++        guard Bundle.main.bundleIdentifier != "com.cavalierguitar.offline" else {
++            if manual { showOfflineEditionNotice() }
++            return
++        }
+         if isCheckingUpdates {
+             if manual { pendingManualUpdateCheck = true }
+             return

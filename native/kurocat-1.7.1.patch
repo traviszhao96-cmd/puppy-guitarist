@@ -1,0 +1,565 @@
+--- a/Sources/AppDelegate.swift
++++ b/Sources/AppDelegate.swift
+@@ -717,7 +717,7 @@
+             || wasYawning || physics.isYawning
+             || (!isAsleep && (wasBlinking || physics.isBlinking || physics.musicIntensity > 0.01))
+         let isActive = now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty || physics.gamepad.keys != 0
+-            || mouseStartedMoving || mouseNearPet
++            || mouseStartedMoving || mouseNearPet || (BeagleGuitar.enabled && mouseMoving)
+             || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
+             || view.isDraggingOrResizing || hasMotion
+             || wasToastActive || view.toastActive  // hourly toast animates at full rate
+@@ -770,6 +770,12 @@
+         statusItem.target = self
+         menu.addItem(statusItem)
+ 
++        let guitarItem = NSMenuItem(title: tr("查理王吉他手", "Cavalier Guitarist", "Кавалер-гитарист"),
++                                    action: #selector(toggleBeagleGuitar), keyEquivalent: "")
++        guitarItem.target = self
++        guitarItem.state = BeagleGuitar.enabled ? .on : .off
++        menu.addItem(guitarItem)
++
+         if engine.status == .needsPermission {
+             let grantItem = NSMenuItem(title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open Input Monitoring Settings...", "🔑 Открыть настройки «Мониторинга ввода»..."), action: #selector(openInputMonitoringSettings), keyEquivalent: "")
+             grantItem.target = self
+@@ -1845,6 +1851,11 @@
+ 
+     @objc private func resetPosition() {
+         overlayWindow.resetPosition()
++    }
++
++    @objc private func toggleBeagleGuitar() {
++        BeagleGuitar.enabled.toggle()
++        wakeToActive(immediateRedraw: true)
+     }
+ 
+     @objc private func runDemoBurst() {
+--- a/Sources/CatPhysics.swift
++++ b/Sources/CatPhysics.swift
+@@ -291,6 +291,7 @@
+ 
+     /// The skin the renderer draws: the imported one while its file still exists, else the built-in coat.
+     var activeSkin: SkinSpec {
++        if BeagleGuitar.enabled { return BeagleGuitar.skin }
+         let lib = SkinLibrary.shared
+         let key = customSkin.isEmpty ? "coat:\(coatTheme.rawValue)" : "custom:\(customSkin)"
+         if key == cachedSkinKey && lib.revision == cachedSkinRev, let cached = cachedSkinValue {
+@@ -426,7 +427,11 @@
+     var position: CGPoint
+     var velocity: CGPoint
+     var age: CGFloat = 0
+-    let lifetime: CGFloat = 1.25
++    var lifetime: CGFloat = 1.25
++    var riseDamping: CGFloat = 1.6
++    var fadeStart: CGFloat = 0.62
++    var swayOrigin: CGFloat? = nil
++    var sway: CGFloat = 0
+     var rotation: CGFloat
+ }
+ 
+@@ -764,11 +769,19 @@
+     private(set) var rightPawTyping = false
+ 
+     // Keycap glow & press depths
++    var beagleGuitarMotion = BeagleGuitar.Motion()
++    var guitarReactionsAllowed: Bool {
++        CatSettings.shared.enableAnger && !isScruffDragging && dizzyTimer <= 0
++    }
+     var keyGlow: [PhysicalKey: CGFloat] = [:]
+     var floatingKeycaps: [FloatingKeycap] = []
+     var sparkles: [PurrSparkle] = []
+     private var nextBadgeID = 1
+     private var badgeCascadeIndex = 0
++    private var guitarBadgeLane = 0
++    private static let guitarBadgeLanes: [(offset: CGFloat, sway: CGFloat)] = [
++        (-1.8, -3), (1.3, 2.7), (-0.9, 3.2), (0.7, -2.5)
++    ]
+     private var lastBadgeTime: CFTimeInterval = 0
+ 
+     // Time & blink
+@@ -856,7 +869,9 @@
+         let vk = key.visualKey
+         keyGlow[vk] = 1.0
+ 
+-        let pt = KeyboardLayout.canvasPoint(for: vk)
++        let guitarMode = BeagleGuitar.enabled
++        if guitarMode { beagleGuitarMotion.tap(now) }
++        let pt = guitarMode ? BeagleGuitar.badgeAnchor(for: vk) : KeyboardLayout.canvasPoint(for: vk)
+         lastTypedPoint = pt
+ 
+         // Snap memory to the appropriate paw with lively bounce velocity
+@@ -944,7 +959,7 @@
+ 
+         // Spawn floating keycap badge
+         if CatSettings.shared.showKeyBadges {
+-            spawnFloatingKeycap(label: badgeLabel ?? key.badgeLabel, near: pt, now: now)
++            spawnFloatingKeycap(label: badgeLabel ?? key.badgeLabel, near: pt, now: now, keyboardOnAmp: guitarMode)
+         }
+     }
+ 
+@@ -1118,7 +1133,7 @@
+         headOffsetY.velocity += 18
+     }
+ 
+-    private func spawnFloatingKeycap(label: String, near pt: CGPoint, now: CFTimeInterval) {
++    private func spawnFloatingKeycap(label: String, near pt: CGPoint, now: CFTimeInterval, keyboardOnAmp: Bool = false) {
+         if now - lastBadgeTime < 0.38 {
+             badgeCascadeIndex = (badgeCascadeIndex + 1) % 6
+         } else {
+@@ -1129,14 +1144,24 @@
+         // Spread fast bursts gracefully so they stay readable like "F O J F E A"
+         let spreadOffsets: [CGFloat] = [-10, 14, -22, 26, 2, 36]
+         let dx = spreadOffsets[badgeCascadeIndex] + CGFloat.random(in: -3...3)
+-        let startX = max(55, min(315, pt.x + dx * 0.45))
+-        let startY = pt.y - 26 - CGFloat(badgeCascadeIndex % 2) * 8
+-
++        let guitarMode = BeagleGuitar.enabled
++        let lane = guitarMode ? Self.guitarBadgeLanes[guitarBadgeLane] : nil
++        if guitarMode {
++            guitarBadgeLane = (guitarBadgeLane + 1) % Self.guitarBadgeLanes.count
++        }
++        let startX = max(55, min(315, pt.x + (lane?.offset ?? dx * 0.45)))
++        let startY = keyboardOnAmp ? pt.y : pt.y - 26 - CGFloat(badgeCascadeIndex % 2) * 8
+         let badge = FloatingKeycap(
+             id: nextBadgeID,
+             label: label,
+             position: CGPoint(x: startX, y: startY),
+-            velocity: CGPoint(x: dx * 0.65, y: -36 - CGFloat.random(in: 0...14)),
++            velocity: CGPoint(x: guitarMode ? 0 : dx * 0.65,
++                              y: (guitarMode ? -95 : -36) - CGFloat.random(in: 0...14)),
++            lifetime: guitarMode ? 1.55 : 1.25,
++            riseDamping: guitarMode ? 0.6 : 1.6,
++            fadeStart: guitarMode ? 0.72 : 0.62,
++            swayOrigin: guitarMode ? startX : nil,
++            sway: lane?.sway ?? 0,
+             rotation: CGFloat.random(in: -0.07...0.07)
+         )
+         nextBadgeID += 1
+@@ -1173,6 +1198,13 @@
+         let orderedKeys = scripted?.orderedKeys ?? engine.pressedOrder
+         let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
+         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
++        if BeagleGuitar.enabled {
++            let screen = engine.screenFrame(containing: curMouseLoc)
++            let height = max(1, screen.height)
++            let normalizedY = (curMouseLoc.y - screen.minY) / height
++            let target = min(1, max(0, 0.5 + (normalizedY - 0.5) * 1.7))
++            beagleGuitarMotion.fret += (target - beagleGuitarMotion.fret) * (1 - exp(-22 * dt))
++        }
+         let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
+         let curRightMouse = scripted?.rightMouseDown ?? engine.rightMouseDown
+         let curOtherMouse = scripted?.otherMouseDown ?? engine.otherMouseDown
+@@ -1368,7 +1400,7 @@
+ 
+         // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
+         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
+-        if !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
++        if BeagleGuitar.enabled || !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
+             fastTypeAccum = 0
+             angerBurstTimer = 0
+             angerCooldown = max(0, angerCooldown - dt)
+@@ -1887,10 +1919,15 @@
+         // 9. Update floating keycaps
+         for i in floatingKeycaps.indices.reversed() {
+             floatingKeycaps[i].age += dt
+-            floatingKeycaps[i].position.x += floatingKeycaps[i].velocity.x * dt
++            if let origin = floatingKeycaps[i].swayOrigin {
++                let progress = min(1, floatingKeycaps[i].age / floatingKeycaps[i].lifetime)
++                floatingKeycaps[i].position.x = origin + floatingKeycaps[i].sway * sin(2 * .pi * progress)
++            } else {
++                floatingKeycaps[i].position.x += floatingKeycaps[i].velocity.x * dt
++                floatingKeycaps[i].velocity.x *= (1.0 - dt * 2.4)
++            }
+             floatingKeycaps[i].position.y += floatingKeycaps[i].velocity.y * dt
+-            floatingKeycaps[i].velocity.x *= (1.0 - dt * 2.4)
+-            floatingKeycaps[i].velocity.y *= (1.0 - dt * 1.6)
++            floatingKeycaps[i].velocity.y *= (1.0 - dt * floatingKeycaps[i].riseDamping)
+             if floatingKeycaps[i].age >= floatingKeycaps[i].lifetime {
+                 floatingKeycaps.remove(at: i)
+             }
+--- a/Sources/CatRenderer.swift
++++ b/Sources/CatRenderer.swift
+@@ -207,6 +207,12 @@
+         }
+ 
+         let skin = CatSettings.shared.activeSkin
++        if BeagleGuitar.enabled, physics.sleepiness < 0.65, physics.scruffDrag.value < 0.35 {
++            let hx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value + 8
++            if hypot((p.x - hx) / 81, (p.y - 139) / 63) <= 1 { return .head }
++            if CGRect(x: 132, y: 169, width: 179, height: 117).contains(p) { return .body }
++            return .none
++        }
+         if skin.renderStyle == .douni || skin.renderStyle == .beagle {
+             let loaf = max(0, min(1, physics.douniLoafBlend.value))
+             let loafS = loaf * loaf * (3.0 - 2.0 * loaf)
+@@ -4454,68 +4460,75 @@
+         let yawShift = physics.headYaw.value * 2.5
+         let earX = 43.0 * cf
+         let earY: CGFloat = 2.0
+-        let crownY: CGFloat = -36.5
+-        let beatPulse: CGFloat = 0.72 + 0.28 * abs(sin(physics.musicPhase))
+         let accent = eyeTheme.primaryColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0)
+-        let ar = accent.redComponent, ag = accent.greenComponent, ab = accent.blueComponent
++        if skin.id != BeagleGuitar.skin.id {
++            let crownY: CGFloat = -36.5
++            let beatPulse: CGFloat = 0.72 + 0.28 * abs(sin(physics.musicPhase))
+ 
+-        // 1. Over-head arch band
+-        let band = CGMutablePath()
+-        band.move(to: CGPoint(x: -earX + yawShift * 0.4, y: earY - 4.0))
+-        band.addCurve(to: CGPoint(x: earX + yawShift * 0.4, y: earY - 4.0),
+-                      control1: CGPoint(x: -earX * 0.94 + yawShift * 0.2, y: crownY - 7.5),
+-                      control2: CGPoint(x: earX * 0.94 + yawShift * 0.2, y: crownY - 7.5))
+-        ctx.setLineCap(.round)
+-        ctx.setStrokeColor(NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 0.98).cgColor)
+-        ctx.setLineWidth(6.2)
+-        ctx.addPath(band)
+-        ctx.strokePath()
+-
+-        // Specular highlight along top of headband
+-        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
+-        ctx.setLineWidth(1.6)
+-        ctx.addPath(band)
+-        ctx.strokePath()
++            // 1. Over-head arch band
++            let band = CGMutablePath()
++            band.move(to: CGPoint(x: -earX + yawShift * 0.4, y: earY - 4.0))
++            band.addCurve(to: CGPoint(x: earX + yawShift * 0.4, y: earY - 4.0),
++                          control1: CGPoint(x: -earX * 0.94 + yawShift * 0.2, y: crownY - 7.5),
++                          control2: CGPoint(x: earX * 0.94 + yawShift * 0.2, y: crownY - 7.5))
++            ctx.setLineCap(.round)
++            ctx.setStrokeColor(NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 0.98).cgColor)
++            ctx.setLineWidth(6.2)
++            ctx.addPath(band)
++            ctx.strokePath()
+ 
+-        // 2. Left & right cushioned over-ear cups
+-        for side in [-1.0, 1.0] as [CGFloat] {
+-            let cx = side * earX + yawShift * 0.55
+-            let cy = earY
+-            let tilt = side * -0.10
+-            ctx.saveGState()
+-            ctx.translateBy(x: cx, y: cy)
+-            ctx.rotate(by: tilt)
++            // Specular highlight along top of headband
++            ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
++            ctx.setLineWidth(1.6)
++            ctx.addPath(band)
++            ctx.strokePath()
+ 
+-            // Soft inner ear cushion
+-            ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
+-            ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
+-
+-            // Outer matte shell
+-            ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
+-            ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
++            // 2. Left & right cushioned over-ear cups
++            for side in [-1.0, 1.0] as [CGFloat] {
++                let cx = side * earX + yawShift * 0.55
++                let cy = earY
++                let tilt = side * -0.10
++                ctx.saveGState()
++                ctx.translateBy(x: cx, y: cy)
++                ctx.rotate(by: tilt)
+ 
+-            // Glowing accent ring pulsing gently with the beat
+-            ctx.setStrokeColor(NSColor(srgbRed: ar, green: ag, blue: ab, alpha: 0.88 * beatPulse).cgColor)
+-            ctx.setLineWidth(1.7)
+-            ctx.strokeEllipse(in: CGRect(x: side * 2.4 - 4.0, y: -8.2, width: 8.0, height: 16.4))
+-            ctx.restoreGState()
++                // Soft inner ear cushion
++                ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
++                ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
++
++                // Outer matte shell
++                ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
++                ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
++
++                // Glowing accent ring pulsing gently with the beat
++                ctx.setStrokeColor(accent.withAlphaComponent(0.88 * beatPulse).cgColor)
++                ctx.setLineWidth(1.7)
++                ctx.strokeEllipse(in: CGRect(x: side * 2.4 - 4.0, y: -8.2, width: 8.0, height: 16.4))
++                ctx.restoreGState()
++            }
+         }
+ 
+-        // 3. Floating vector musical notes drifting upward from the earcups
++        drawMusicNotes(in: ctx, phase: physics.musicPhase, spread: earX + 10, anchorY: earY, accent: accent)
++        ctx.restoreGState()
++    }
++
++    private static func drawMusicNotes(in ctx: CGContext, phase: CGFloat, spread: CGFloat,
++                                       anchorY: CGFloat, accent: NSColor) {
++        let ar = accent.redComponent, ag = accent.greenComponent, ab = accent.blueComponent
+         let noteConfigs: [(side: CGFloat, phaseOff: CGFloat, doubleNote: Bool)] = [
+             (-1.0, 0.00, false),
+             ( 1.0, 0.36, true),
+             (-1.0, 0.68, true)
+         ]
+         for nc in noteConfigs {
+-            let raw = (physics.musicPhase * 0.14 + nc.phaseOff).truncatingRemainder(dividingBy: 1.0)
++            let raw = (phase * 0.14 + nc.phaseOff).truncatingRemainder(dividingBy: 1.0)
+             let cyc = raw < 0 ? raw + 1.0 : raw
+             let fadeIn = min(1.0, cyc / 0.18)
+             let fadeOut = min(1.0, (1.0 - cyc) / 0.26)
+             let alpha = fadeIn * fadeOut * 0.92
+             if alpha < 0.03 { continue }
+-            let nx = nc.side * (earX + 10.0) + sin(cyc * 6.2832 + nc.phaseOff * 4.0) * 5.5
+-            let ny = earY - 12.0 - cyc * 44.0
++            let nx = nc.side * spread + sin(cyc * 6.2832 + nc.phaseOff * 4.0) * 5.5
++            let ny = anchorY - 12.0 - cyc * 44.0
+             let nScale: CGFloat = 0.78 + 0.28 * sin(cyc * 3.1416)
+ 
+             ctx.saveGState()
+@@ -4550,7 +4563,6 @@
+             ctx.restoreGState()
+         }
+ 
+-        ctx.restoreGState()
+     }
+ 
+     private static func drawHeadFeatures(
+@@ -5799,26 +5811,40 @@
+ 
+     // MARK: - Floating Mechanical Keycap Popups
+ 
+-    private static var keycapLabelCache: [String: (attr: NSAttributedString, size: CGSize)] = [:]
+-
+-    private static func cachedKeycapLabel(_ text: String) -> (attr: NSAttributedString, size: CGSize) {
+-        if let hit = keycapLabelCache[text] { return hit }
++    private struct KeycapLabelStyle: Hashable {
++        let label: String
++        let onAmplifier: Bool
++    }
++
++    private static var keycapLabelCache: [KeycapLabelStyle: (attr: NSAttributedString, size: CGSize)] = [:]
++
++    private static func cachedKeycapLabel(_ text: String, onAmplifier: Bool = false) -> (attr: NSAttributedString, size: CGSize) {
++        let style = KeycapLabelStyle(label: text, onAmplifier: onAmplifier)
++        if let hit = keycapLabelCache[style] { return hit }
+         if keycapLabelCache.count > 128 { keycapLabelCache.removeAll(keepingCapacity: true) }
+-        let fontSize: CGFloat = text.count <= 1 ? 11.5 : 10.0
++        let fontSize: CGFloat = (text.count <= 1 ? 11.5 : 10.0) + (onAmplifier ? 1.0 : 0)
++        let labelColor = onAmplifier
++            ? NSColor(srgbRed: 1, green: 248.0 / 255, blue: 237.0 / 255, alpha: 1)
++            : NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
+         let attrs: [NSAttributedString.Key: Any] = [
+             .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+-            .foregroundColor: NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
++            .foregroundColor: labelColor
+         ]
+         let attrStr = NSAttributedString(string: text, attributes: attrs)
+         let entry = (attr: attrStr, size: attrStr.size())
+-        keycapLabelCache[text] = entry
++        keycapLabelCache[style] = entry
+         return entry
+     }
+ 
+     private static func drawFloatingKeycaps(in ctx: CGContext, physics: CatPhysics, flipped: Bool = false) {
++        let onAmplifier = BeagleGuitar.enabled
+         let baseShadowColor = NSColor(calibratedRed: 0.15, green: 0.15, blue: 0.17, alpha: 0.95).cgColor
+-        let faceColor = NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor
+-        let strokeColor = NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor
++        let faceColor = onAmplifier
++            ? CGColor(srgbRed: 40.0 / 255, green: 34.0 / 255, blue: 31.0 / 255, alpha: 1)
++            : NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor
++        let strokeColor = onAmplifier
++            ? CGColor(srgbRed: 1, green: 245.0 / 255, blue: 226.0 / 255, alpha: 0.55)
++            : NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor
+         for badge in physics.floatingKeycaps {
+             let progress = badge.age / badge.lifetime
+             // Spring pop-in scale (starts crisp and readable immediately!)
+@@ -5833,9 +5859,10 @@
+                 scale = 1.0
+             }
+ 
+-            let alpha: CGFloat = progress < 0.62 ? 1.0 : max(0, 1.0 - (progress - 0.62) / 0.38)
++            let alpha: CGFloat = progress < badge.fadeStart
++                ? 1.0 : max(0, 1.0 - (progress - badge.fadeStart) / (1 - badge.fadeStart))
+ 
+-            let cached = cachedKeycapLabel(badge.label)
++            let cached = cachedKeycapLabel(badge.label, onAmplifier: onAmplifier)
+             let attrStr = cached.attr
+             let strSize = cached.size
+             let w: CGFloat = max(23, ceil(strSize.width) + 12)
+@@ -5854,7 +5881,7 @@
+             ctx.addPath(basePath)
+             ctx.fillPath()
+ 
+-            // Crisp white mechanical keycap top face
++            // Mechanical keycap top face
+             let faceRect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
+             let facePath = CGPath(roundedRect: faceRect, cornerWidth: 5.2, cornerHeight: 5.2, transform: nil)
+             ctx.setFillColor(faceColor)
+@@ -5862,7 +5889,7 @@
+             ctx.fillPath()
+ 
+             ctx.setStrokeColor(strokeColor)
+-            ctx.setLineWidth(1.45)
++            ctx.setLineWidth(onAmplifier ? 0.85 : 1.45)
+             ctx.addPath(facePath)
+             ctx.strokePath()
+ 
+@@ -6107,9 +6134,12 @@
+     // MARK: - Beagle Duodong (比格瞳 · 彩蛋限定) Layered Sprite Rig
+ 
+     private static func drawBeagleSpritePivot(in ctx: CGContext, _ key: String, px: CGFloat, py: CGFloat, ax: CGFloat, ay: CGFloat, sc: CGFloat, rot: CGFloat = 0, flipX: Bool = false) {
+-        guard let img = BeagleAtlas.sprites[key] else { return }
+-        let dw = CGFloat(img.width) * sc
+-        let dh = CGFloat(img.height) * sc
++        guard let original = BeagleAtlas.sprites[key] else { return }
++        let replacement = BeagleGuitar.enabled ? BeagleGuitar.parts[key] : nil
++        let img = replacement ?? original
++        let dw = CGFloat(original.width) * sc * (replacement == nil ? 1 : BeagleGuitar.partWidth(key))
++        let heightScale = key == "body" && replacement != nil ? BeagleGuitar.standingBodyHeight : 1
++        let dh = CGFloat(original.height) * sc * heightScale
+         ctx.saveGState()
+         ctx.translateBy(x: px, y: py)
+         if rot != 0 { ctx.rotate(by: rot) }
+@@ -6134,6 +6164,7 @@
+         flipped: Bool,
+         marquee: Bool
+     ) {
++        if BeagleGuitar.enabled { BeagleGuitar.drawAmplifier(in: ctx) }
+         let scruff = max(0, min(1, physics.scruffDrag.value))
+         let scruffS = smoothstep(0.0, 1.0, scruff)
+         let lie = max(0, min(1, physics.lieIntensity.value))
+@@ -6190,7 +6221,7 @@
+         let blinking = physics.blinkProgress > 0.55
+ 
+         let drawV2DeskOnly: (CGFloat, CGFloat) -> Void = { alpha, dropY in
+-            guard alpha > 0.01 else { return }
++            guard !BeagleGuitar.enabled, alpha > 0.01 else { return }
+             ctx.saveGState()
+             ctx.setAlpha(alpha)
+             ctx.translateBy(x: deskTx, y: deskTy + dropY)
+@@ -6236,6 +6267,25 @@
+                 drawBeagleSprite(in: ctx, "bubble", cx: hx - 1 * sc, cy: hy + 51 * sc, sc: bubSc)
+                 return
+             }
++            if mode == "singing" || (mode == "happy" && BeagleGuitar.enabled) {
++                let belting = mode == "singing"
++                let mouthWidth: CGFloat = belting ? 12.5 : 8.5
++                drawBeagleSprite(in: ctx, "eyeClosed", cx: hx - 54 * sc, cy: hy + 16 * sc, sc: sc)
++                drawBeagleSprite(in: ctx, "eyeClosed", cx: hx + 26 * sc, cy: hy + 26 * sc, sc: sc, flipX: true)
++                drawBeagleSprite(in: ctx, "nose", cx: hx - 28 * sc, cy: hy + 49 * sc, sc: sc)
++                let mouthHeight = (belting ? 13 + sin(t * 11) * 2.3 : 6.5 + (sin(t * 8) + 1) * 1.9) * sc
++                ctx.saveGState()
++                ctx.translateBy(x: hx - 25 * sc, y: hy + (belting ? 65 : 66) * sc)
++                ctx.rotate(by: -0.13)
++                ctx.setFillColor(CGColor(red: 0.188, green: 0.129, blue: 0.118, alpha: 1))
++                ctx.fillEllipse(in: CGRect(x: -mouthWidth * sc, y: -mouthHeight,
++                                           width: mouthWidth * 2 * sc, height: mouthHeight * 2))
++                ctx.setFillColor(CGColor(red: 0.659, green: 0.365, blue: 0.298, alpha: 1))
++                ctx.fillEllipse(in: CGRect(x: -mouthWidth * 0.5 * sc, y: mouthHeight * 0.21,
++                                           width: mouthWidth * 1.1 * sc, height: mouthHeight * 0.54))
++                ctx.restoreGState()
++                return
++            }
+             if blinking && mode != "angry" && mode != "lift" {
+                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx - 54 * sc, cy: hy + 16 * sc, sc: sc)
+                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx + 26 * sc, cy: hy + 26 * sc, sc: sc, flipX: true)
+@@ -6326,6 +6376,63 @@
+             return
+         }
+ 
++        if BeagleGuitar.enabled {
++            let scale: CGFloat = 0.66
++            let now = CACurrentMediaTime()
++            let motion = physics.beagleGuitarMotion
++            let activity = motion.flash(now)
++            let hx = seatX + 8 + physics.headYaw.value * 4.5
++            let hy = 136 + breath * 0.8 + activity * 2.2
++            let earBob = sin(t * 2.3 - 0.5) * 0.03 - activity * 0.045
++            let reaction = physics.guitarReactionsAllowed ? motion.reaction(now) : .idle
++            let faceMode: String
++            switch reaction {
++            case .singing: faceMode = "singing"
++            case .angry: faceMode = "angry"
++            case .idle: faceMode = happy > 0.22 ? "happy" : "idle"
++            }
++            let hasStandingBody = BeagleGuitar.parts["body"] != nil
++            let bodyHeight = hasStandingBody ? BeagleGuitar.standingBodyHeight : 1
++            let bodyOffsetX: CGFloat = hasStandingBody ? 4 : 12
++            let originalHalfHeight = (BeagleAtlas.rects["body"]?.height ?? 79) * 0.5
++            let bodyCenter = 98 + originalHalfHeight * (bodyHeight - 1)
++            drawBeagleSprite(in: ctx, "body", cx: hx + bodyOffsetX * scale, cy: hy + bodyCenter * scale, sc: scale)
++            let head = CGPoint(x: hx, y: hy)
++            BeagleGuitar.draw(in: ctx, head: head, motion: motion, now: now)
++            BeagleGuitar.drawHeadLayer(in: ctx, center: head) {
++                ctx.saveGState()
++                ctx.translateBy(x: hx, y: hy)
++                ctx.rotate(by: physics.headTilt.value * 0.75)
++                drawBeagleSpritePivot(in: ctx, "earR", px: -70 * scale, py: -61 * scale, ax: 0.5, ay: 0.10, sc: scale, rot: earBob)
++                drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: scale)
++                drawFace(0, 0, scale, faceMode)
++                ctx.restoreGState()
++            }
++            BeagleGuitar.drawHeadLayer(in: ctx, center: head, cutout: {
++                BeagleGuitar.drawFrettingArm(in: ctx, head: head, motion: motion, masking: true)
++                BeagleGuitar.drawFrettingHand(in: ctx, motion: motion)
++            }) {
++                ctx.saveGState()
++                ctx.translateBy(x: hx, y: hy)
++                ctx.rotate(by: physics.headTilt.value * 0.75)
++                drawBeagleSpritePivot(in: ctx, "earL", px: 91 * scale, py: -41 * scale, ax: 0.5, ay: 0.10, sc: scale, rot: -earBob)
++                ctx.restoreGState()
++            }
++            if faceMode == "singing" || faceMode == "happy" {
++                let opacity = faceMode == "singing" ? motion.singingNoteOpacity(now) : happy
++                let accent = eyeTheme.primaryColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.79, green: 0.95, blue: 0.25, alpha: 1)
++                ctx.saveGState()
++                ctx.translateBy(x: hx, y: hy - 9)
++                ctx.setAlpha(opacity)
++                drawMusicNotes(in: ctx, phase: t * 7, spread: 72, anchorY: 0, accent: accent)
++                ctx.restoreGState()
++            } else if physics.musicIntensity > 0.01 {
++                drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
++            }
++            BeagleGuitar.drawComboCounter(in: ctx, motion: motion, now: now)
++            return
++        }
++
+         // Helper: draw Beagle paw segment in V2Space from shoulder to tip (natural short chubby reach!)
+         let drawBeagleV2Paw: (CGPoint, CGPoint) -> Void = { sh, tip in
+             let dx = tip.x - sh.x
+--- a/Sources/InputEngine.swift
++++ b/Sources/InputEngine.swift
+@@ -286,7 +286,8 @@
+         let loc = NSEvent.mouseLocation
+         let dx = loc.x - lastMouseLocation.x
+         let dy = loc.y - lastMouseLocation.y
+-        if dx * dx + dy * dy > 0.16 {
++        let movementThresholdSquared: CGFloat = BeagleGuitar.enabled ? 0.04 : 0.16
++        if dx * dx + dy * dy > movementThresholdSquared {
+             lastMouseMoveTime = now
+             if dt > 0.001 {
+                 mouseVelocity = CGVector(dx: dx / dt, dy: dy / dt)
+--- a/build.sh
++++ b/build.sh
+@@ -12,6 +12,7 @@
+ mkdir -p "$MACOS_DIR" "$RES_DIR"
+ 
+ cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
++ditto "$ROOT/Resources/BeagleGuitar" "$RES_DIR/BeagleGuitar"
+ # Localized Info.plist strings (permission prompt text) for zh-Hans / en / ru.
+ for lproj in "$ROOT"/Resources/*.lproj; do
+     [ -d "$lproj" ] && cp -R "$lproj" "$RES_DIR/"
+@@ -94,6 +95,7 @@
+     "$ROOT/Sources/InputEngine.swift"
+     "$ROOT/Sources/CatPhysics.swift"
+     "$ROOT/Sources/BeagleAtlas.swift"
++    "$ROOT/Sources/BeagleGuitar.swift"
+     "$ROOT/Sources/CatRenderer.swift"
+     "$ROOT/Sources/KeySound.swift"
+     "$ROOT/Sources/CoatPatterns.swift"
+@@ -104,6 +106,8 @@
+ 
+ COMMON_FLAGS=(
+     -swift-version 5
++    -module-cache-path "$ROOT/.module-cache"
++    -Xcc -fmodules-cache-path="$ROOT/.module-cache"
+     -Osize
+     -framework AppKit
+     -framework CoreGraphics
