@@ -614,11 +614,10 @@
              drawV2DeskOnly(1.0 - smoothstep(0.45, 0.80, sleepS), smoothstep(0.45, 0.80, sleepS) * 34.0)
              let slAlpha = smoothstep(0.45, 0.65, sleepS)
              let hx = seatX - 30
-@@ -6321,8 +6400,172 @@
-             drawBeagleSprite(in: ctx, "sleepFrontPaw", cx: hx + 38 * S, cy: hy + 78 * S, sc: S)
+@@ -6322,7 +6401,175 @@
              ctx.restoreGState()
              if physics.musicIntensity > 0.01 {
-+                drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
+                 drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
 +            }
 +            return
 +        }
@@ -700,7 +699,7 @@
 +                }
 +                drawMusicHeadphones(in: ctx, center: head, physics: physics, eyeTheme: eyeTheme, skin: skin)
 +                return
-+            }
+             }
 +            if sleepS > 0.45 {
 +                let anchor = BeagleGuitar.sleepingHeadCenter
 +                let hx = anchor.x
@@ -735,11 +734,14 @@
 +            case .angry: faceMode = "angry"
 +            case .idle: faceMode = happy > 0.22 ? "happy" : "idle"
 +            }
-+            // All playing attachments and the guitar share this body transform.
-+            // The amplifier and combo count remain fixed on the desktop canvas.
++            // Only the head follows the pointer; the torso, guitar, straps and paws
++            // stay planted. Dragging still lifts/swings the whole assembly, and the
++            // amplifier and combo count remain fixed on the desktop canvas.
++            let headDX = playingHead.x - hx
++            let headDY = playingHead.y - hy
 +            ctx.saveGState()
-+            ctx.translateBy(x: playingHead.x,
-+                            y: playingHead.y - 28 * scruffS + physics.scruffSwingY.value * 5 * scruffS)
++            ctx.translateBy(x: hx,
++                            y: hy - 28 * scruffS + physics.scruffSwingY.value * 5 * scruffS)
 +            ctx.rotate(by: swing * 0.44)
 +            ctx.translateBy(x: -hx, y: -hy)
 +            let hasStandingBody = BeagleGuitar.parts["body"] != nil
@@ -751,21 +753,22 @@
 +            BeagleGuitar.drawRearPlayingStrap(in: ctx, head: head)
 +            drawBeagleSprite(in: ctx, "body", cx: hx + bodyOffsetX * scale, cy: hy + bodyCenter * scale, sc: scale)
 +            BeagleGuitar.draw(in: ctx, head: head, motion: motion, now: now)
-+            BeagleGuitar.drawHeadLayer(in: ctx, center: head) {
++            let movedHead = CGPoint(x: hx + headDX, y: hy + headDY)
++            BeagleGuitar.drawHeadLayer(in: ctx, center: movedHead) {
 +                ctx.saveGState()
-+                ctx.translateBy(x: hx, y: hy)
++                ctx.translateBy(x: hx + headDX, y: hy + headDY)
 +                ctx.rotate(by: physics.headTilt.value * 0.75)
 +                drawBeagleSpritePivot(in: ctx, "earR", px: -70 * scale, py: -61 * scale, ax: 0.5, ay: 0.10, sc: scale, rot: earBob)
 +                drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: scale)
 +                drawFace(0, 0, scale, faceMode)
 +                ctx.restoreGState()
 +            }
-+            BeagleGuitar.drawHeadLayer(in: ctx, center: head, cutout: {
++            BeagleGuitar.drawHeadLayer(in: ctx, center: movedHead, cutout: {
 +                BeagleGuitar.drawFrettingArm(in: ctx, head: head, motion: motion, masking: true)
 +                BeagleGuitar.drawFrettingHand(in: ctx, motion: motion)
 +            }) {
 +                ctx.saveGState()
-+                ctx.translateBy(x: hx, y: hy)
++                ctx.translateBy(x: hx + headDX, y: hy + headDY)
 +                ctx.rotate(by: physics.headTilt.value * 0.75)
 +                drawBeagleSpritePivot(in: ctx, "earL", px: 91 * scale, py: -41 * scale, ax: 0.5, ay: 0.10, sc: scale, rot: -earBob)
 +                ctx.restoreGState()
@@ -775,13 +778,13 @@
 +                let opacity = faceMode == "singing" ? motion.singingNoteOpacity(now) : happy
 +                let accent = eyeTheme.primaryColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.79, green: 0.95, blue: 0.25, alpha: 1)
 +                ctx.saveGState()
-+                ctx.translateBy(x: hx, y: hy - 9)
++                ctx.translateBy(x: hx + headDX, y: hy + headDY - 9)
 +                ctx.setAlpha(opacity)
 +                drawMusicNotes(in: ctx, phase: t * 7, spread: 72, anchorY: 0, accent: accent)
 +                ctx.restoreGState()
 +            } else if physics.musicIntensity > 0.01 {
-                 drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
-             }
++                drawMusicHeadphones(in: ctx, center: CGPoint(x: hx + headDX, y: hy + headDY), physics: physics, eyeTheme: eyeTheme, skin: skin)
++            }
 +            ctx.restoreGState()
 +            BeagleGuitar.drawComboCounter(in: ctx, motion: motion, now: now)
              return

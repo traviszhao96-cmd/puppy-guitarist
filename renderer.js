@@ -5055,7 +5055,9 @@
       : reaction === undefined && anger > 0.32 ? 'angry' : happy > 0.22 ? 'happy' : 'idle';
 
     ctx.save();
-    if (instrument) ctx.translate(playingHead.x - hx, playingHead.y - hy);
+    // Only the head follows the pointer; torso, guitar, straps and paws stay planted.
+    const headDX = instrument ? playingHead.x - hx : 0;
+    const headDY = instrument ? playingHead.y - hy : 0;
     // Grow the standing body downward so the chest still meets the head.
     const bodyHeight = beagleParts.has('body') ? beaglePartFiles.body.height : 1;
     const bodyCenter = 98 + BEAGLE_RECTS.body[3] * (bodyHeight - 1) * 0.5;
@@ -5068,7 +5070,7 @@
     }
     const drawHead = (headContext) => {
       headContext.save();
-      headContext.translate(hx, hy);
+      headContext.translate(hx + headDX, hy + headDY);
       headContext.rotate(headTilt);
       drawBeagleSpritePivot(headContext, img, 'earR', -70 * sitS, -61 * sitS, 0.5, 0.10, sitS, earBob, false);
       drawBeagleSprite(headContext, img, 'head', 0, 0, sitS, 0, false);
@@ -5080,7 +5082,7 @@
     };
     const drawFrontEar = (headContext) => {
       headContext.save();
-      headContext.translate(hx, hy);
+      headContext.translate(hx + headDX, hy + headDY);
       headContext.rotate(headTilt);
       drawBeagleSpritePivot(headContext, img, 'earL', 91 * sitS, -41 * sitS, 0.5, 0.10, sitS, -earBob, false);
       headContext.restore();
@@ -5104,7 +5106,7 @@
         const accent = (EYE_THEMES[eyeThemeName] || EYE_THEMES.neonChartreuse).primary;
         const opacity = faceMode === 'singing' ? state.singingNoteOpacity : happy;
         ctx.save();
-        ctx.translate(hx, hy - 9);
+        ctx.translate(hx + headDX, hy + headDY - 9);
         ctx.globalAlpha *= opacity;
         drawMusicNotes(ctx, t * 7, 72, 0, a => `rgba(${accent[0]},${accent[1]},${accent[2]},${a.toFixed(3)})`);
         ctx.restore();
