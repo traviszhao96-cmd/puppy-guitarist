@@ -1,30 +1,55 @@
-# Puppy Guitarist
+# Puppy Guitarist 🎸🐶
 
-基于 KuroCat 1.7.1 的 macOS 桌宠。移动鼠标换把位，按键弹琴，快弹会打出火花和连击特效。
+一只住在 Mac 桌面上弹吉他的查理王小猎犬。你打字，它扫弦；鼠标移到哪，它看到哪。
 
-## 安装
+![Puppy Guitarist](docs/screenshot.png)
 
-1. 下载 [macOS 离线安装包](dist/Puppy-Guitarist-macOS-Offline-v0.2.0.dmg)，打开后把「Puppy Guitarist」拖到「应用程序」。
-2. 支持 macOS 11 或更新版本，包含 Apple 芯片和 Intel 架构。安装包自带素材。
-3. 使用全局按键弹奏时，在「隐私与安全性 → 输入监控」为应用授权，然后重启应用。
+基于开源桌宠 [KuroCat v1.7.1](https://github.com/chanke17/KuroCat) 修改，MIT 许可。
 
-安装包是临时签名的测试版，尚未经过 Apple 公证。其他 Mac 首次打开时可能遇到 Gatekeeper 拦截。应用使用独立标识 `com.cavalierguitar.offline`。
+## 它会什么
 
-## 桌面版设置
+- **打字伴奏**：每敲一个键，右爪拨一下弦，字母从音箱上弹出来
+- **连击特效**：手速够快会打出火花，8 HIT 起在画面右侧显示连击计数
+- **视线跟随**：鼠标移到哪，狗头看向哪（身体和吉他稳稳坐着不动）
+- **琴颈换把位**：鼠标沿琴颈方向移动，左爪真的会在指板上滑动
+- **拎起来会晃**：拖动桌宠，吉他按惯性回摆；闲置时它会靠着音箱睡觉
+- **换装**：查理王 / 比格两种角色，12 款吉他（Strat / Silver Sky / Tele），6 款经典音箱
 
-右键桌宠或点菜单栏的 KuroCat 图标，打开「吉他手」切换查理王、比格，或按吉他系列选择配色和搭配的音箱，或进入「设置 → 外观」选择吉他、开关 HIT 连击特效与唱歌音符。开启「完全点击穿透」时，按住 Option 再右键。
+## 安装（macOS 11+，Apple 芯片与 Intel 通用）
 
-## 浏览器预览
+1. 到 [Releases](../../releases/latest) 下载最新的 `Puppy-Guitarist-macOS-*.dmg`
+2. 打开 DMG，把「Puppy Guitarist」拖进「Applications」
+3. **首次打开**：右键点按 App → 打开 → 再点「打开」（应用为临时签名、未经 Apple 公证，直接双击会被 Gatekeeper 拦截）。若仍被拦截：系统设置 → 隐私与安全性 → 底部「仍要打开」
+4. 想在任何应用里打字都让它弹琴：系统设置 → 隐私与安全性 → **输入监控** → 勾选 Puppy Guitarist，然后退出并重开应用
 
-在仓库目录运行 `python3 -m http.server 8769 --bind 127.0.0.1`，再打开 [本地预览](http://127.0.0.1:8769/)。快速交替按 A 和 S 可触发浏览器预览里的连击。桌面版达到 8 HIT 时显示画面右侧的计数。
+应用内置全部素材，运行无需联网；使用独立标识 `com.cavalierguitar.offline`，可与原版 KuroCat 共存。所有输入仅用于本地驱动动画，不记录、不上传任何内容。
 
-## 源码与素材
+## 桌面版操作
 
-- `assets/cavalier/` 存放查理王的分层素材。常态、拎起和靠音箱睡觉复用同一套分层素材。桌面版继续使用设置中选定的吉他和音箱。
-- `assets/stratocaster-sunburst.png` 是离线版内置的日落色吉他。
-- `assets/stratocaster-srv-relic.png` 是额外提供的 SRV 做旧透明素材。
-- `native/` 存放基于上游版本的 macOS 修改。
+右键桌宠或点菜单栏图标：切换角色、按系列选吉他和音箱、开关 HIT 连击特效与唱歌音符。开启「完全点击穿透」时，按住 Option 再右键。
 
-重建桌面版时，从 [上游 KuroCat v1.7.1](https://github.com/chanke17/KuroCat/tree/v1.7.1) 的干净源码开始，依次应用 `native/kurocat-1.7.1.patch` 与 `native/offline-edition.patch`。将 `native/BeagleGuitar.swift` 复制到上游的 `Sources/`，把琴和音箱的 PNG（含织物背带 `strap-webbing.png`、`stratocaster-black.png`、`silver-sky-blue.png`、`vox-ac30.png`、`fender-twin-reverb.png` 以及四款额外 Telecaster 配色、Orange、Mesa/Boogie、Hiwatt 分体箱 PNG）放到 `Resources/BeagleGuitar/`，再把查理王和比格的分层 PNG 分别放到 `Resources/BeagleGuitar/Cavalier/` 和 `Resources/BeagleGuitar/Beagle/`。在上游源码目录运行 `KUROCAT_SIGN_IDENTITY=- bash build.sh` 可生成临时签名的 `KuroCat.app`。
+## 浏览器预览（无需安装）
+
+在仓库目录运行 `python3 -m http.server 8769 --bind 127.0.0.1`，打开 http://127.0.0.1:8769/ 。移动鼠标换把位，按字母键试弹，快速交替按 A 和 S 触发连击，点狗头看它唱歌。
+
+## 从源码构建
+
+1. 从 [上游 KuroCat v1.7.1](https://github.com/chanke17/KuroCat/tree/v1.7.1) 的干净源码开始
+2. 依次应用 `native/kurocat-1.7.1.patch` 与 `native/offline-edition.patch`
+3. 将 `native/BeagleGuitar.swift` 复制到 `Sources/`
+4. 把 `assets/` 下琴和音箱的 PNG（含 `strap-webbing.png`）放到 `Resources/BeagleGuitar/`，查理王和比格的分层 PNG 分别放到 `Resources/BeagleGuitar/Cavalier/` 和 `Resources/BeagleGuitar/Beagle/`（Silver Sky 绿/粉/白由蓝色运行时重着色生成，无需单独素材）
+5. 运行 `KUROCAT_SIGN_IDENTITY=- bash build.sh` 生成临时签名的应用
+
+`assets/cavalier/shoulders-*.png` 仅供网页背带标定工具 `strap-editor.html` 使用，桌面版不需要。
+
+## 更新日志
+
+### v0.3.0
+- 鼠标移动时只有头跟随视线，身体、吉他、背带和双爪保持原位
+- 修复头部被「倾身偏置」和「打字看音箱」拉向左侧的问题，视线左右对称跟随光标
+
+### v0.2.0
+- 吉他、双手与背带共用狗身变换；HIT 计数移至画面右侧、去描边
+- 新增 Silver Sky / Telecaster 系列与 Orange / Mesa / Hiwatt / Fender 音箱、织物背带
 
 原项目版权和 MIT 许可见 [LICENSE](LICENSE)。
