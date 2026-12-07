@@ -241,7 +241,46 @@
              fastTypeAccum = 0
              angerBurstTimer = 0
              angerCooldown = max(0, angerCooldown - dt)
-@@ -1887,10 +1924,15 @@
+@@ -1709,7 +1746,12 @@
+         // 4. Expressive body lean, squash, head & ears
+         var targetShiftX: CGFloat = 0
+         var targetBodyTilt: CGFloat = 0
+-        if leftPawOnMouse && !rightPawTyping {
++        if BeagleGuitar.enabled {
++            // Guitarist torso stays planted; the old "lean toward the mouse" bias
++            // (-10) would drag the head-only offset permanently to the left.
++            targetShiftX = 0
++            targetBodyTilt = 0
++        } else if leftPawOnMouse && !rightPawTyping {
+             targetShiftX = -10
+             targetBodyTilt = -0.075
+         } else if leftPawOnMouse && rightPawTyping {
+@@ -1744,7 +1786,8 @@
+         // Head smoothly turns in pseudo-3D toward the mouse cursor (or subtly nods down toward keys while typing).
+         let typingRecently = !activeKeys.isEmpty || (now - curLastKeyTime < 0.65)
+         let mouseMovedRecently = (now - curLastMouseMove < 1.2)
+-        let eyeOriginCanvas = CGPoint(x: CatPhysics.seatAnchor.x + bodyShiftX.value, y: 124 + headOffsetY.value)
++        // In guitar mode the torso is planted, so gaze must originate from the fixed seat.
++        let eyeOriginCanvas = CGPoint(x: CatPhysics.seatAnchor.x + (BeagleGuitar.enabled ? 0 : bodyShiftX.value), y: 124 + headOffsetY.value)
+ 
+         // Compute normalized vector from cat head to real macOS screen cursor
+         let scale = max(0.2, windowFrameInScreen.width / CatPhysics.canvasSize.width)
+@@ -1773,7 +1816,13 @@
+ 
+         var lookTargetX: CGFloat
+         var lookTargetY: CGFloat
+-        if typingRecently && !mouseMovedRecently, let keyPt = lastTypedPoint {
++        if BeagleGuitar.enabled {
++            // Guitarist: badges pop from the amplifier on the LEFT, so the upstream
++            // "look down at the typed key" bias would pin the head left forever.
++            // Always track the real cursor instead; typing only adds a tiny nod.
++            lookTargetX = cursorNX
++            lookTargetY = cursorNY + (typingRecently ? 0.06 : 0)
++        } else if typingRecently && !mouseMovedRecently, let keyPt = lastTypedPoint {
+             let kdx = max(-0.85, min(0.85, (keyPt.x - eyeOriginCanvas.x) / 95.0))
+             let kdy = max(-0.3, min(0.92, (keyPt.y - eyeOriginCanvas.y) / 125.0))
+             lookTargetX = kdx
+@@ -1887,10 +1936,15 @@
          // 9. Update floating keycaps
          for i in floatingKeycaps.indices.reversed() {
              floatingKeycaps[i].age += dt
