@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Puppy Guitarist · 吉他背带工作台</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f0e8; color: #2d261f; font: 15px/1.6 system-ui, sans-serif; }
+    main { max-width: 1440px; margin: auto; padding: clamp(16px, 4vw, 40px); }
+    header { margin-bottom: 20px; }
+    header a { color: #6e5140; font-size: .9rem; }
+    h1 { font-size: clamp(1.65rem, 3vw, 2.35rem); margin: 4px 0; }
+    p { margin: 0; }
+    .hint { color: #685c51; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(14px, 3vw, 28px); align-items: start; }
+    .live-panel { min-width: 0; background: #fffbf4; border: 1px solid #c9bbae; border-radius: 12px; padding: 14px; }
+    .live-panel h2 { margin: 0 0 8px; font-size: 1.08rem; }
+    .live-panel .tools { justify-content: flex-start; }
+    .live-panel label { min-width: 0; }
+    .live-panel canvas { display: block; width: 100%; height: auto; background: #eae5db; border-radius: 8px; }
+    .live-panel input[type="checkbox"] { accent-color: #793a21; }
+    #live-preview[data-movable] { cursor: grab; touch-action: none; }
+    #live-preview[data-dragging] { cursor: grabbing; }
+    #position-controls { margin-top: 12px; }
+    #position-controls .tools { margin: 6px 0 0; }
+    #position-controls output { min-width: 2.5ch; text-align: right; }
+    @media (max-width: 860px) { .workspace { grid-template-columns: minmax(0, 1fr); } .live-panel { grid-row: 1; } }
+    .tools, .points, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .tools { margin-bottom: 12px; justify-content: space-between; }
+    label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    button, select { font: inherit; color: inherit; border: 1px solid #c9bbae; border-radius: 8px; padding: 7px 12px; background: #fffaf3; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .48; }
+    button[aria-pressed="true"] { border-color: #793a21; background: #793a21; color: #fff; }
+    select { max-width: 100%; }
+    input[type="range"] { accent-color: #793a21; width: 100px; }
+    .viewport { position: relative; overflow: auto; padding: 20px; min-height: 240px; max-height: 63vh; background: #e6ded1; border: 1px solid #c9bbae; border-radius: 12px; }
+    .stage { position: relative; line-height: 0; max-width: none; background: conic-gradient(#fffefa 25%, #f2ede4 0 50%, #fffefa 0 75%, #f2ede4 0) 0 0 / 20px 20px; }
+    .stage[hidden], .marker[hidden] { display: none; }
+    .stage img { display: block; width: 100%; pointer-events: none; }
+    .stage { cursor: crosshair; }
+    .marker { position: absolute; z-index: 1; width: 29px; height: 29px; padding: 0; background: transparent; border: none; transform: translate(-50%, -50%); border-radius: 50%; touch-action: none; cursor: grab; color: #a23c20; }
+    .marker[data-point="tail"] { color: #0c6576; }
+    .marker::before { content: ""; position: absolute; inset: 4px; border: 2px solid currentColor; border-radius: 50%; background: color-mix(in srgb, currentColor 14%, transparent); opacity: .68; box-shadow: 0 0 0 1px #fff; }
+    .marker::after { content: ""; position: absolute; inset: 12px; border-radius: 50%; background: currentColor; opacity: .55; outline: 1px solid #fff; }
+    .marker[aria-pressed="true"]::before { border-width: 3px; }
+    .points { margin: 14px 0 8px; }
+    .actions { margin: 12px 0; }
+    .export { background: #2e2822; color: #fffaf4; border-color: #2e2822; }
+    #feedback { min-height: 1.6em; }
+    output { font-variant-numeric: tabular-nums; }
+    @media (max-width: 560px) { .viewport { padding: 13px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="index.html">返回吉他手预览</a>
+    <h1>吉他背带工作台</h1>
+    <p class="hint" id="instructions">选择一个接点，点击琴图中背带钉的中心。可以放大图片、拖动圆点，或用方向键按原图 1 像素微调。</p>
+  </header>
+  <div class="points" aria-label="选择标定对象">
+    <button type="button" data-mode="guitar" aria-pressed="true">吉他接点</button>
+    <button type="button" data-mode="shoulder" aria-pressed="false">狗身肩点</button>
+  </div>
+  <div class="tools">
+    <label><span id="artwork-label">吉他</span> <select id="guitar"></select></label>
+    <label>放大 <input id="zoom" type="range" min="100" max="400" step="25" value="100"> <output id="zoom-label" for="zoom">100%</output></label>
+  </div>
+  <div class="workspace">
+  <section aria-label="接点编辑">
+  <div class="viewport" id="viewport">
+    <div id="stage" class="stage" hidden>
+      <img id="photo" alt="吉他原图" draggable="false">
+      <button class="marker" type="button" data-point="horn" aria-label="移动上琴角接点" hidden></button>
+      <button class="marker" type="button" data-point="tail" aria-label="移动琴尾接点" hidden></button>
+    </div>
+  </div>
+  <div class="points" aria-label="选择背带接点">
+    <button type="button" data-select="horn" aria-pressed="true">上琴角</button>
+    <button type="button" data-select="tail" aria-pressed="false">琴尾</button>
+    <output id="coordinates" aria-live="polite"></output>
+  </div>
+  <div class="actions">
+    <button type="button" id="download" class="export">导出 JSON</button>
+    <button type="button" id="clear">清除当前接点</button>
+  </div>
+  <p id="feedback" class="hint" role="status"></p>
+  </section>
+  <section class="live-panel" aria-labelledby="live-heading">
+    <h2 id="live-heading">实时预览</h2>
+    <div class="tools">
+      <label>预览姿势 <select id="live-pose"></select></label>
+      <label>预览吉他 <select id="live-guitar"></select></label>
+      <label><input id="live-markers" type="checkbox"> 显示接点</label>
+    </div>
+    <canvas id="live-preview" width="720" height="640" aria-label="查理王、吉他和背带的实时预览"></canvas>
+    <div id="position-controls">
+      <p class="hint" id="position-hint">拖动预览里的琴，或用滑块微调。</p>
+      <div class="tools">
+        <label>左右 <input id="guitar-x" type="range" min="159" max="216" value="192"> <output id="guitar-x-label" for="guitar-x">192</output></label>
+        <label>上下 <input id="guitar-y" type="range" min="199" max="251" value="227"> <output id="guitar-y-label" for="guitar-y">227</output></label>
+        <button type="button" id="position-reset">恢复琴位</button>
+      </div>
+    </div>
+    <p id="live-status" class="hint" role="status"></p>
+  </section>
+  </div>
+</main>
+<script src="spec.js"></script>
+<script src="renderer.js?v=body-linked"></script>
+<script src="guitar.js?v=hit-right"></script>
+<script src="strap-preview.js?v=short-lift-paws"></script>
+<script>
+  const models = [
+    ['stratocaster-srv-relic', 'Fender ST · SRV Custom Shop Relic'],
+    ['stratocaster-sunburst', 'Fender ST · 三色日落'],
+    ['stratocaster-black', 'Fender ST · 经典黑'],
+    ['silver-sky-blue', 'PRS Silver Sky · 天空蓝'],
+    ['telecaster-1951', 'Fender Telecaster · 1951 奶油黄'],
+    ['telecaster-butterscotch-relic', 'Fender Telecaster · 做旧奶油黄'],
+    ['telecaster-sunburst', 'Fender Telecaster · 三色日落'],
+    ['telecaster-sunburst-relic', 'Fender Telecaster · 做旧日落'],
+    ['telecaster-candy-apple-red', 'Fender Telecaster · 苹果红'],
+  ];
+  const poses = [
+    ['shoulders-standing', '站立弹琴'],
+    ['shoulders-lift', '拎起来'],
+  ];
+  const poseLayout = {
+    'shoulders-standing': {left: {dx: -14, dy: 52}, right: {dx: 27, dy: 46}},
+    'shoulders-lift': {left: {dx: -16, dy: 27.5}, right: {dx: 13, dy: 28.5}},
+  };
+  // Original image coordinates. An edited point takes precedence over its preset.
+  const presets = {
+    'shoulders-standing': {width: 640, height: 490, horn: {x: 390, y: 298}, tail: {x: 308, y: 310}},
+    'shoulders-lift': {width: 640, height: 490, horn: {x: 344, y: 233}, tail: {x: 286, y: 231}},
+    "silver-sky-blue": {"width": 2164, "height": 727, "horn": {"x": 1004, "y": 108}, "tail": {"x": 3, "y": 349}},
+    "stratocaster-black": {"width": 2167, "height": 726, "horn": {"x": 1001, "y": 116}, "tail": {"x": 0, "y": 339}},
+    "stratocaster-srv-relic": {"width": 2172, "height": 724, "horn": {"x": 987, "y": 90}, "tail": {"x": 79, "y": 401}},
+    "stratocaster-sunburst": {"width": 2167, "height": 726, "horn": {"x": 948, "y": 92}, "tail": {"x": 0, "y": 339}},
+    "telecaster-1951": {"width": 2172, "height": 724, "horn": {"x": 899, "y": 172}, "tail": {"x": 0, "y": 391}},
+    "telecaster-butterscotch-relic": {"width": 1055, "height": 333, "horn": {"x": 348, "y": 18}, "tail": {"x": 3, "y": 160}},
+    "telecaster-candy-apple-red": {"width": 1055, "height": 334, "horn": {"x": 348, "y": 17}, "tail": {"x": 3, "y": 160}},
+    "telecaster-sunburst-relic": {"width": 1056, "height": 333, "horn": {"x": 348, "y": 16}, "tail": {"x": 3, "y": 160}},
+    "telecaster-sunburst": {"width": 1055, "height": 333, "horn": {"x": 348, "y": 17}, "tail": {"x": 3, "y": 160}},
+  };
+  const storageKey = 'kurocat.guitar-strap-anchors.v1';
+  const select = document.querySelector('#guitar');
+  const livePose = document.querySelector('#live-pose');
+  const liveGuitar = document.querySelector('#live-guitar');
+  const liveMarkers = document.querySelector('#live-markers');
+  const liveCanvas = document.querySelector('#live-preview');
+  const liveStatus = document.querySelector('#live-status');
+  const positionHint = document.querySelector('#position-hint');
+  const axes = {x: document.querySelector('#guitar-x'), y: document.querySelector('#guitar-y')};
+  const positionSettings = {
+    'shoulders-standing': {key: 'standingGuitarPosition', x: [159, 197, 216], y: [199, 224, 251]},
+    'shoulders-lift': {key: 'liftGuitarOffset', x: [-35, 0, 35], y: [-30, 0, 30]},
+  };
+  const positions = {};
+  let positionDrag = null;
+  let livePlacement = null;
+  for (const [id, name] of poses) livePose.add(new Option(name, id));
+  for (const [id, name] of models) liveGuitar.add(new Option(name, id));
+  let liveRevision = 0;
+  let frameRequest = 0;
+  const photo = document.querySelector('#photo');
+  const stage = document.querySelector('#stage');
+  const viewport = document.querySelector('#viewport');
+  const zoom = document.querySelector('#zoom');
+  const feedback = document.querySelector('#feedback');
+  const coordinates = document.querySelector('#coordinates');
+  const download = document.querySelector('#download');
+  const clear = document.querySelector('#clear');
+  const markers = [...document.querySelectorAll('[data-point]')];
+  const pointButtons = [...document.querySelectorAll('[data-select]')];
+  const modeButtons = [...document.querySelectorAll('[data-mode]')];
+  let mode = 'guitar';
+  const selectedByMode = {guitar: models[0][0], shoulder: poses[0][0]};
+  const pointNames = () => mode === 'guitar'
+    ? {horn: '上琴角', tail: '琴尾'}
+    : {horn: '画面右肩（前面）', tail: '画面左肩（后面）'};
+  let edited = {};
+  let active = 'horn';
+  let ready = false;
+  let drag = null;
+
+  function loadDraft() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+    } catch {
+      return {};
+    }
+  }
+
+  edited = loadDraft();
+  function clampPosition(pose, axis, value) {
+    const [min, center, max] = positionSettings[pose][axis];
+    return Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : center;
+  }
+
+  for (const [pose, settings] of Object.entries(positionSettings)) {
+    const saved = edited[settings.key];
+    positions[pose] = {x: clampPosition(pose, 'x', saved?.x), y: clampPosition(pose, 'y', saved?.y)};
+  }
+
+  function switchMode(next) {
+    mode = next;
+    const shoulder = mode === 'shoulder';
+    document.querySelector('#artwork-label').textContent = shoulder ? '姿势' : '吉他';
+    document.querySelector('#instructions').textContent = shoulder
+      ? '选择站立或拎起，拖动两个圆点到画面左右肩膀的背带起点。两个姿势分别保存。'
+      : '选择一个接点，点击琴图中背带钉的中心。可以放大图片、拖动圆点，或用方向键按原图 1 像素微调。';
+    for (const button of modeButtons) button.setAttribute('aria-pressed', button.dataset.mode === mode);
+    select.replaceChildren(...(shoulder ? poses : models).map(([id, name]) => new Option(name, id)));
+    select.value = selectedByMode[mode];
+    photo.alt = shoulder ? '查理王肩点预览' : '吉他原图';
+    loadImage();
+  }
+
+  function dimensions() {
+    return {width: photo.naturalWidth, height: photo.naturalHeight};
+  }
+
+  function current() {
+    return recordFor(select.value, dimensions());
+  }
+
+  function recordFor(id, size = presets[id]) {
+    const record = edited[id];
+    const preset = presets[id];
+    if (!size) return null;
+    const matches = candidate => candidate && candidate.width === size.width && candidate.height === size.height;
+    return {...size, ...(matches(preset) ? preset : {}), ...(matches(record) ? record : {})};
+  }
+
+  function saveDraft() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(edited));
+      feedback.textContent = '已保存在此浏览器。可导出 JSON 用于桌面版。';
+    } catch {
+      feedback.textContent = '此浏览器无法保存草稿，请导出 JSON。';
+    }
+  }
+
+  function shoulderOffsets(id) {
+    const record = recordFor(id);
+    const layout = poseLayout[id];
+    const reference = presets[id];
+    return Object.fromEntries([['left', 'tail'], ['right', 'horn']].map(([side, key]) => {
+      const point = record?.[key];
+      return [side, point ? {
+        ...point,
+        dx: layout[side].dx + (point.x - reference[key].x) / 2,
+        dy: layout[side].dy + (point.y - reference[key].y) / 2,
+      } : null];
+    }));
+  }
+
+  function refreshPreview() {
+    const pose = livePose.value;
+    const lifted = pose === 'shoulders-lift';
+    liveCanvas.setAttribute('data-movable', '');
+    positionHint.textContent = lifted
+      ? '拖动琴微调悬挂位置。滑块显示相对自然悬挂点的偏移。'
+      : '拖动预览里的琴，或用滑块微调。';
+    for (const [axis, input] of Object.entries(axes)) {
+      const [min, , max] = positionSettings[pose][axis];
+      input.min = min;
+      input.max = max;
+      input.value = positions[pose][axis];
+      document.querySelector(`#guitar-${axis}-label`).textContent = input.value;
+    }
+    const revision = ++liveRevision;
+    cancelAnimationFrame(frameRequest);
+    frameRequest = requestAnimationFrame(() => {
+      window.KuroStrapPreview.draw(liveCanvas, {
+        pose: livePose.value,
+        guitar: liveGuitar.value,
+        shoulders: shoulderOffsets(livePose.value),
+        pins: recordFor(liveGuitar.value),
+        length: 112,
+        position: {...positions[pose]},
+        onPlacement: (placement, height) => { livePlacement = {pose, placement, height}; },
+        markers: liveMarkers.checked,
+      }, () => revision === liveRevision).then(() => {
+        if (revision === liveRevision) liveStatus.textContent = '';
+      }).catch(() => {
+        if (revision === liveRevision) liveStatus.textContent = '实时预览素材加载失败。';
+      });
+    });
+  }
+
+  function setPosition(x, y) {
+    const pose = livePose.value;
+    positions[pose] = {x: clampPosition(pose, 'x', x), y: clampPosition(pose, 'y', y)};
+    refreshPreview();
+  }
+
+  function savePosition(pose = livePose.value) {
+    edited[positionSettings[pose].key] = {...positions[pose]};
+    saveDraft();
+  }
+
+  function scenePoint(event) {
+    const rect = liveCanvas.getBoundingClientRect();
+    return {x: (event.clientX - rect.left) * 360 / rect.width,
+            y: (event.clientY - rect.top) * 320 / rect.height};
+  }
+
+  liveCanvas.addEventListener('pointerdown', event => {
+    const pose = livePose.value;
+    if (event.button !== 0 || livePlacement?.pose !== pose) return;
+    const point = scenePoint(event);
+    const {placement, height} = livePlacement;
+    const x = point.x - placement.x;
+    const y = point.y - placement.y;
+    const u = x * Math.cos(placement.angle) + y * Math.sin(placement.angle);
+    const v = y * Math.cos(placement.angle) - x * Math.sin(placement.angle);
+    const body = u >= -49 && u <= 38 && v >= -31 && v <= height - 31;
+    const neck = u >= 23 && u <= 139 && Math.abs(v) <= 12;
+    if (!body && !neck) return;
+    positionDrag = {pointerId: event.pointerId, pose,
+      dx: point.x - positions[pose].x, dy: point.y - positions[pose].y};
+    liveCanvas.setPointerCapture(event.pointerId);
+    liveCanvas.setAttribute('data-dragging', '');
+  });
+  liveCanvas.addEventListener('pointermove', event => {
+    if (positionDrag?.pointerId !== event.pointerId || positionDrag.pose !== livePose.value) return;
+    const point = scenePoint(event);
+    setPosition(point.x - positionDrag.dx, point.y - positionDrag.dy);
+  });
+  liveCanvas.addEventListener('lostpointercapture', () => {
+    if (!positionDrag) return;
+    const {pose} = positionDrag;
+    positionDrag = null;
+    liveCanvas.removeAttribute('data-dragging');
+    savePosition(pose);
+  });
+
+  for (const input of Object.values(axes)) {
+    input.addEventListener('input', () => setPosition(Number(axes.x.value), Number(axes.y.value)));
+    input.addEventListener('change', () => savePosition());
+  }
+  document.querySelector('#position-reset').addEventListener('click', () => {
+    const limits = positionSettings[livePose.value];
+    setPosition(limits.x[1], limits.y[1]);
+    savePosition();
+  });
+
+  function render() {
+    const record = ready ? current() : null;
+    const names = pointNames();
+    for (const button of pointButtons) {
+      button.textContent = names[button.dataset.select];
+      button.setAttribute('aria-pressed', button.dataset.select === active);
+    }
+    for (const marker of markers) {
+      const key = marker.dataset.point;
+      const point = record?.[key];
+      marker.hidden = !point;
+      marker.setAttribute('aria-label', '移动' + names[key] + '接点');
+      marker.setAttribute('aria-pressed', key === active);
+      if (point) {
+        marker.style.left = (point.x + 0.5) / record.width * 100 + '%';
+        marker.style.top = (point.y + 0.5) / record.height * 100 + '%';
+      }
+    }
+    coordinates.textContent = ready ? Object.entries(names).map(([key, name]) => {
+      const point = record?.[key];
+      return point ? `${name} (${point.x}, ${point.y})` : `${name}未标定`;
+    }).join(' · ') : '';
+    download.disabled = !(mode === 'shoulder' ? poses : models).some(([id]) => recordFor(id)?.horn && recordFor(id)?.tail);
+    clear.disabled = !record?.[active];
+    refreshPreview();
+  }
+
+  function resizeImage() {
+    const style = getComputedStyle(viewport);
+    const available = viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    stage.style.width = Math.max(1, available) * Number(zoom.value) / 100 + 'px';
+    document.querySelector('#zoom-label').textContent = zoom.value + '%';
+  }
+
+  function loadImage() {
+    ready = false;
+    drag = null;
+    stage.hidden = true;
+    feedback.textContent = '正在加载预览…';
+    active = 'horn';
+    photo.src = `assets/${mode === 'shoulder' ? 'cavalier/' : ''}${select.value}.png`;
+    render();
+  }
+
+  photo.addEventListener('load', () => {
+    ready = true;
+    stage.hidden = false;
+    viewport.scrollTo(0, 0);
+    resizeImage();
+    feedback.textContent = edited[select.value]
+      ? '已加载保存的标记。'
+      : '已填入默认接点，可以直接拖动微调。';
+    render();
+  });
+
+  photo.addEventListener('error', () => {
+    ready = false;
+    stage.hidden = true;
+    feedback.textContent = '无法加载这张预览。';
+    render();
+  });
+
+  function place(x, y, key = active) {
+    if (!ready) return;
+    const size = dimensions();
+    edited[select.value] = {...(current() || size), [key]: {
+      x: Math.max(0, Math.min(size.width - 1, x)),
+      y: Math.max(0, Math.min(size.height - 1, y)),
+    }};
+    saveDraft();
+    render();
+  }
+
+  function placeFromPointer(event, key = active) {
+    const rect = photo.getBoundingClientRect();
+    place(Math.floor((event.clientX - rect.left) * photo.naturalWidth / rect.width),
+          Math.floor((event.clientY - rect.top) * photo.naturalHeight / rect.height), key);
+  }
+
+  stage.addEventListener('click', event => {
+    if (!event.target.closest('.marker')) placeFromPointer(event);
+  });
+  for (const marker of markers) {
+    marker.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      active = marker.dataset.point;
+      drag = event.pointerId;
+      marker.setPointerCapture(event.pointerId);
+      render();
+    });
+    marker.addEventListener('pointermove', event => {
+      if (event.pointerId === drag) placeFromPointer(event, marker.dataset.point);
+    });
+    marker.addEventListener('lostpointercapture', () => { drag = null; });
+  }
+
+  for (const button of pointButtons) {
+    button.addEventListener('click', () => {
+      active = button.dataset.select;
+      render();
+    });
+  }
+
+  document.addEventListener('keydown', event => {
+    if (event.target.closest('input, select, a') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const offsets = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+    const delta = offsets[event.key];
+    const point = current()?.[active];
+    if (!delta || !point || !ready) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    place(point.x + delta[0] * step, point.y + delta[1] * step);
+  });
+
+  clear.addEventListener('click', () => {
+    const record = current();
+    if (!record?.[active]) return;
+    edited[select.value] = {...record, [active]: null};
+    saveDraft();
+    render();
+  });
+
+  download.addEventListener('click', () => {
+    const guitars = {};
+    for (const [id] of models) {
+      const record = recordFor(id);
+      if (!record?.horn || !record?.tail) continue;
+      const {width, height, horn, tail} = record;
+      const anchor = ({x, y}) => ({x, y, u: (x + 0.5) / width, v: (y + 0.5) / height});
+      guitars[id] = {width, height, horn: anchor(horn), tail: anchor(tail)};
+    }
+    const shoulders = {};
+    for (const [id] of poses) {
+      const offsets = shoulderOffsets(id);
+      if (offsets.left && offsets.right) shoulders[id] = offsets;
+    }
+    const blob = new Blob([JSON.stringify({version: 1, guitars, shoulders, positions: {standing: positions['shoulders-standing'], liftOffset: positions['shoulders-lift']}}, null, 2) + '\n'], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'guitar-strap-anchors.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    feedback.textContent = '已导出标定完成的吉他接点和肩点。';
+  });
+
+  zoom.addEventListener('input', resizeImage);
+  window.addEventListener('resize', resizeImage);
+  select.addEventListener('change', () => {
+    selectedByMode[mode] = select.value;
+    (mode === 'shoulder' ? livePose : liveGuitar).value = select.value;
+    loadImage();
+  });
+  for (const [control, targetMode] of [[livePose, 'shoulder'], [liveGuitar, 'guitar']]) {
+    control.addEventListener('change', () => {
+      selectedByMode[targetMode] = control.value;
+      if (mode === targetMode) {
+        select.value = control.value;
+        loadImage();
+      } else {
+        refreshPreview();
+      }
+    });
+  }
+  liveMarkers.addEventListener('change', refreshPreview);
+  for (const button of modeButtons) button.addEventListener('click', () => switchMode(button.dataset.mode));
+  switchMode('guitar');
+</script>
+</body>
+</html>

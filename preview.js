@@ -95,7 +95,7 @@
     state.headPitch += (lookY - state.headPitch) * blend;
     state.headTilt = state.headYaw * 0.12;
     state.eyeGaze = { x: state.headYaw, y: state.headPitch };
-    const fretTarget = clamp(0.5 - lookY * 0.85, 0, 1);
+    const fretTarget = clamp(0.5 + 0.6 * (lookX - lookY), 0, 1);
     state.fretPosition += (fretTarget - state.fretPosition) * (1 - Math.exp(-22 * dt));
     const rapidAge = now - lastRapidStrum;
     state.rapidProgress = clamp(rapidAge / 440, 0, 1);

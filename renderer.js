@@ -4939,6 +4939,58 @@
       drawBeagleSprite(faceContext, img, 'nose', hx - 28 * sc, hy + 50 * sc, sc, 0, false);
     };
 
+    if (scruffS > 0.35 && instrument?.drawLifted) {
+      const head = { x: seatX - 3, y: 121 };
+      const drawHead = (target = ctx) => {
+        target.save();
+        target.translate(head.x, head.y);
+        target.beginPath();
+        target.moveTo(-12, -49);
+        target.bezierCurveTo(-2, -64, 5, -64, 15, -49);
+        target.closePath();
+        target.fillStyle = '#c7875c';
+        target.strokeStyle = '#342821';
+        target.lineWidth = 2.1;
+        target.fill();
+        target.stroke();
+        drawBeagleSpritePivot(target, img, 'earR', -70 * sitS, -61 * sitS, 0.5, 0.10, sitS, 0, false);
+        drawBeagleSprite(target, img, 'head', 0, 0, sitS, 0, false);
+        drawFace(0, 0, sitS, 'idle', target);
+        drawBeagleSpritePivot(target, img, 'earL', 91 * sitS, -41 * sitS, 0.5, 0.10, sitS, 0, false);
+        target.restore();
+      };
+      const drawDog = () => {
+        ctx.save();
+        ctx.translate(head.x + 1, head.y + 61);
+        ctx.scale(0.90, 0.63);
+        drawBeagleSprite(ctx, img, 'body', 0, 0, sitS, 0, false);
+        ctx.restore();
+        drawHead();
+      };
+      const drawPaws = target => {
+        for (const side of [-1, 1]) {
+          target.save();
+          target.translate(head.x, head.y);
+          target.scale(side, 1);
+          target.beginPath();
+          target.moveTo(11, 44);
+          target.bezierCurveTo(12, 56, 16, 67, 19, 72);
+          target.bezierCurveTo(22, 76, 27, 74, 27, 67);
+          target.quadraticCurveTo(27, 55, 25, 44);
+          target.closePath();
+          target.lineJoin = 'round';
+          target.lineWidth = 1.75;
+          target.strokeStyle = '#342821';
+          target.fillStyle = '#fcf1e8';
+          target.fill();
+          target.stroke();
+          target.restore();
+        }
+      };
+      instrument.drawLifted(ctx, head, drawDog, drawPaws, drawHead);
+      return { seatX, seatY, headCenter: head, decoAnchors: null };
+    }
+
     // Pose 5: Scruff-Lifted Dangling Beagle (stationary head, fixed-root swinging limbs & tail, 2 hind paws)
     if (scruffS > 0.35) {
       const swing = clamp(state.scruffSwing || Math.sin(t * 4.2) * 0.14, -0.5, 0.5);
@@ -4993,18 +5045,22 @@
     // Poses 1 / 2 / 3: Sitting & Typing / Happy Petting / Angry Fast-Typing
     const lTap = clamp(state.leftPawActive || 0, 0, 1);
     const rTap = clamp(state.rightPawActive || 0, 0, 1);
-    const hx = seatX + 8 + (state.headYaw || 0) * 4.5;
-    const hy = 136 + breath * 0.8 + (lTap + rTap) * 2.2;
+    const restHead = { x: SEAT_ANCHOR.x + 8, y: 136 };
+    const playingHead = { x: seatX + 8 + (state.headYaw || 0) * 4.5,
+                          y: 136 + breath * 0.8 + (lTap + rTap) * 2.2 };
+    const {x: hx, y: hy} = instrument ? restHead : playingHead;
     const earBob = Math.sin(t * 2.3 - 0.5) * 0.03 + (lTap - rTap) * 0.06;
     const reaction = instrument ? state.guitarReaction : undefined;
     const faceMode = reaction === 'singing' || reaction === 'angry' ? reaction
       : reaction === undefined && anger > 0.32 ? 'angry' : happy > 0.22 ? 'happy' : 'idle';
 
     ctx.save();
+    if (instrument) ctx.translate(playingHead.x - hx, playingHead.y - hy);
     // Grow the standing body downward so the chest still meets the head.
     const bodyHeight = beagleParts.has('body') ? beaglePartFiles.body.height : 1;
     const bodyCenter = 98 + BEAGLE_RECTS.body[3] * (bodyHeight - 1) * 0.5;
     const bodyOffsetX = instrument && beagleParts.has('body') ? 4 : 12;
+    instrument?.drawRearStrap?.(ctx, { x: hx, y: hy });
     drawBeagleSprite(ctx, img, 'body', hx + bodyOffsetX * sitS, hy + bodyCenter * sitS, sitS, 0, false);
     if (!instrument) {
       // Left paw extending left (compact proportion to larger head)
@@ -5030,8 +5086,6 @@
       headContext.restore();
     };
 
-    ctx.restore();
-
     if (instrument) {
       // The fretting wrist sits behind the neck, with its rounded hand in front.
       const fretShoulder = { x: hx + 16, y: hy + 57 };
@@ -5039,6 +5093,7 @@
       instrument.draw(ctx, state);
       instrument.drawFrettingHand(ctx, state);
       instrument.drawStrummingPaw(ctx, state, img, BEAGLE_RECTS.paw, hx - 23, hy + 55);
+      instrument.drawFrontStrap?.(ctx, { x: hx, y: hy });
       instrument.drawComboImpacts(ctx, state);
       instrument.drawHeadLayer(ctx, drawHead);
       instrument.drawHeadLayer(ctx, drawFrontEar, (earMask) => {
@@ -5059,7 +5114,8 @@
       drawFrontEar(ctx);
     }
 
-    return { seatX, seatY, headCenter: { x: hx, y: hy }, decoAnchors: null };
+    ctx.restore();
+    return { seatX, seatY, headCenter: playingHead, decoAnchors: null };
   }
 
   function drawDouniScene(ctx, skin, state, kbThemeName, eyeThemeName) {

@@ -11,7 +11,7 @@
   let strummingPaw;
 
   const angle = -0.32;
-  const origin = { x: 182, y: 227 };
+  const origin = { x: 187, y: 227 };
   const width = 188;
   const left = -49;
   const top = -31;
@@ -186,27 +186,24 @@
       if (!(hits >= 12) || age >= 1100) return;
       ctx.save();
       ctx.globalAlpha *= Math.min(1, (1100 - age) / 280);
-      ctx.translate(53, 111);
+      ctx.translate(344, 111);
       ctx.rotate(-0.12);
       const pop = 1 + 0.16 * Math.max(0, 1 - age / 140);
       ctx.scale(pop, pop);
-      ctx.font = 'italic 900 26px system-ui, sans-serif';
+      const number = String(hits);
       ctx.textBaseline = 'alphabetic';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#25142d';
-      ctx.lineWidth = 5;
-      const width = ctx.measureText(String(hits)).width;
-      ctx.strokeText(String(hits), 0, 0);
-      const fill = ctx.createLinearGradient(0, -23, 0, 0);
+      ctx.font = 'italic 900 14px system-ui, sans-serif';
+      const labelX = -ctx.measureText('HIT').width;
+      ctx.font = 'italic 900 26px system-ui, sans-serif';
+      const numberX = labelX - 4 - ctx.measureText(number).width;
+      const fill = ctx.createLinearGradient(0, -23, 0, -2);
       fill.addColorStop(0, '#fff4c5');
       fill.addColorStop(1, hits >= 20 ? '#df8dff' : '#ff963c');
       ctx.fillStyle = fill;
-      ctx.fillText(String(hits), 0, 0);
+      ctx.fillText(number, numberX, 0);
       ctx.font = 'italic 900 14px system-ui, sans-serif';
-      ctx.lineWidth = 3.5;
-      ctx.strokeText('HIT', width + 4, 0);
       ctx.fillStyle = '#fff2d4';
-      ctx.fillText('HIT', width + 4, 0);
+      ctx.fillText('HIT', labelX, 0);
       ctx.restore();
     },
     drawStrummingPaw(ctx, state, atlas, tile, shoulderX, shoulderY) {

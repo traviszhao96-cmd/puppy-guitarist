@@ -5,11 +5,11 @@
  	<string>zh_CN</string>
  	<key>CFBundleDisplayName</key>
 -	<string>KuroCat</string>
-+	<string>查理王吉他手</string>
++	<string>Puppy Guitarist</string>
  	<key>CFBundleDocumentTypes</key>
  	<array>
  		<dict>
-@@ -34,7 +34,7 @@
+@@ -34,11 +34,11 @@
  	<key>CFBundleIconFile</key>
  	<string>AppIcon</string>
  	<key>CFBundleIdentifier</key>
@@ -18,6 +18,19 @@
  	<key>CFBundleInfoDictionaryVersion</key>
  	<string>6.0</string>
  	<key>CFBundleName</key>
+-	<string>KuroCat</string>
++	<string>Puppy Guitarist</string>
+ 	<key>CFBundlePackageType</key>
+ 	<string>APPL</string>
+ 	<key>CFBundleShortVersionString</key>
+@@ -52,6 +52,6 @@
+ 	<key>NSHighResolutionCapable</key>
+ 	<true/>
+ 	<key>NSInputMonitoringUsageDescription</key>
+-	<string>KuroCat 需要「输入监控」权限以在打字和玩游戏时实时接收全状态键盘与鼠标按键，所有输入仅用于本地驱动桌宠动画，绝不记录或上传任何内容。</string>
++	<string>Puppy Guitarist 需要「输入监控」权限以在打字和玩游戏时实时接收全状态键盘与鼠标按键，所有输入仅用于本地驱动桌宠动画，绝不记录或上传任何内容。</string>
+ </dict>
+ </plist>
 --- a/Sources/AppDelegate.swift
 +++ b/Sources/AppDelegate.swift
 @@ -178,10 +178,6 @@
@@ -31,7 +44,7 @@
      }
  
      func applicationWillTerminate(_ notification: Notification) {
-@@ -1342,7 +1338,7 @@
+@@ -1379,7 +1375,7 @@
      private var launchAgentURL: URL {
          let dir = FileManager.default.homeDirectoryForCurrentUser
              .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
@@ -40,7 +53,7 @@
      }
  
      private func isAutoStartEnabled() -> Bool {
-@@ -1358,7 +1354,7 @@
+@@ -1395,7 +1391,7 @@
                  try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                  let appPath = Bundle.main.bundlePath
                  let plist: [String: Any] = [
@@ -49,13 +62,13 @@
                      "ProgramArguments": ["/usr/bin/open", "-a", appPath],
                      "RunAtLoad": true,
                      "KeepAlive": false
-@@ -2096,7 +2092,18 @@
+@@ -2160,7 +2156,18 @@
          }.resume()
      }
  
 +    private func showOfflineEditionNotice() {
 +        let alert = NSAlert()
-+        alert.messageText = "查理王吉他手 · 离线分享版"
++        alert.messageText = "Puppy Guitarist · 离线分享版"
 +        alert.informativeText = "此版本通过安装包更新。"
 +        alert.runModal()
 +    }
@@ -68,3 +81,21 @@
          if isCheckingUpdates {
              if manual { pendingManualUpdateCheck = true }
              return
+--- a/Resources/en.lproj/InfoPlist.strings
++++ b/Resources/en.lproj/InfoPlist.strings
+@@ -1,2 +1,2 @@
+ /* Shown by macOS when asking for Input Monitoring permission. */
+-"NSInputMonitoringUsageDescription" = "KuroCat needs Input Monitoring permission to see your keyboard and mouse presses while you type and play games. Input is only used locally to animate the desktop pet and is never recorded or uploaded.";
++"NSInputMonitoringUsageDescription" = "Puppy Guitarist needs Input Monitoring permission to see your keyboard and mouse presses while you type and play games. Input is only used locally to animate the desktop pet and is never recorded or uploaded.";
+--- a/Resources/ru.lproj/InfoPlist.strings
++++ b/Resources/ru.lproj/InfoPlist.strings
+@@ -1,2 +1,2 @@
+ /* Показывается macOS при запросе доступа к «Мониторингу ввода». */
+-"NSInputMonitoringUsageDescription" = "KuroCat нужен доступ к «Мониторингу ввода», чтобы видеть нажатия клавиш и кнопок мыши, пока вы печатаете и играете. Ввод используется только локально для анимации питомца и никогда не записывается и не отправляется.";
++"NSInputMonitoringUsageDescription" = "Puppy Guitarist нужен доступ к «Мониторингу ввода», чтобы видеть нажатия клавиш и кнопок мыши, пока вы печатаете и играете. Ввод используется только локально для анимации питомца и никогда не записывается и не отправляется.";
+--- a/Resources/zh-Hans.lproj/InfoPlist.strings
++++ b/Resources/zh-Hans.lproj/InfoPlist.strings
+@@ -1,2 +1,2 @@
+ /* macOS 请求「输入监控」权限时显示。 */
+-"NSInputMonitoringUsageDescription" = "KuroCat 需要「输入监控」权限以在打字和玩游戏时实时接收全状态键盘与鼠标按键，所有输入仅用于本地驱动桌宠动画，绝不记录或上传任何内容。";
++"NSInputMonitoringUsageDescription" = "Puppy Guitarist 需要「输入监控」权限以在打字和玩游戏时实时接收全状态键盘与鼠标按键，所有输入仅用于本地驱动桌宠动画，绝不记录或上传任何内容。";

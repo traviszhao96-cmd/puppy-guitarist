@@ -9,27 +9,91 @@
              || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
              || view.isDraggingOrResizing || hasMotion
              || wasToastActive || view.toastActive  // hourly toast animates at full rate
-@@ -770,6 +770,12 @@
+@@ -770,6 +770,49 @@
          statusItem.target = self
          menu.addItem(statusItem)
  
-+        let guitarItem = NSMenuItem(title: tr("查理王吉他手", "Cavalier Guitarist", "Кавалер-гитарист"),
-+                                    action: #selector(toggleBeagleGuitar), keyEquivalent: "")
-+        guitarItem.target = self
-+        guitarItem.state = BeagleGuitar.enabled ? .on : .off
++        let guitarItem = NSMenuItem(title: tr("吉他手", "Guitarist", "Гитарист"), action: nil, keyEquivalent: "")
++        let guitarMenu = NSMenu()
++        let enabledItem = NSMenuItem(title: tr("启用吉他手", "Enable Guitarist", "Включить гитариста"),
++                                     action: #selector(toggleBeagleGuitar), keyEquivalent: "")
++        enabledItem.target = self
++        enabledItem.state = BeagleGuitar.enabled ? .on : .off
++        guitarMenu.addItem(enabledItem)
++        guitarMenu.addItem(.separator())
++        for character in BeagleGuitar.Character.allCases {
++            let item = NSMenuItem(title: character.title, action: #selector(selectGuitarCharacter(_:)), keyEquivalent: "")
++            item.target = self
++            item.representedObject = character.rawValue
++            item.state = BeagleGuitar.enabled && character == BeagleGuitar.selectedCharacter ? .on : .off
++            guitarMenu.addItem(item)
++        }
++        guitarMenu.addItem(.separator())
++        for family in BeagleGuitar.GuitarFamily.allCases {
++            let parent = NSMenuItem(title: family.rawValue, action: nil, keyEquivalent: "")
++            let colors = NSMenu()
++            for model in family.colors {
++                let item = NSMenuItem(title: model.title, action: #selector(selectGuitar(_:)), keyEquivalent: "")
++                item.target = self
++                item.representedObject = model.rawValue
++                item.state = model == BeagleGuitar.selectedGuitar ? .on : .off
++                colors.addItem(item)
++            }
++            parent.submenu = colors
++            guitarMenu.addItem(parent)
++        }
++        let amplifierItem = NSMenuItem(title: tr("音箱", "Amplifier", "Усилитель"), action: nil, keyEquivalent: "")
++        let amplifierMenu = NSMenu()
++        for model in BeagleGuitar.Amplifier.allCases {
++            let item = NSMenuItem(title: model.title, action: #selector(selectGuitarAmplifier(_:)), keyEquivalent: "")
++            item.target = self
++            item.representedObject = model.rawValue
++            item.state = model == BeagleGuitar.selectedAmplifier ? .on : .off
++            amplifierMenu.addItem(item)
++        }
++        amplifierItem.submenu = amplifierMenu
++        guitarMenu.addItem(amplifierItem)
++        guitarItem.submenu = guitarMenu
 +        menu.addItem(guitarItem)
 +
          if engine.status == .needsPermission {
              let grantItem = NSMenuItem(title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open Input Monitoring Settings...", "🔑 Открыть настройки «Мониторинга ввода»..."), action: #selector(openInputMonitoringSettings), keyEquivalent: "")
              grantItem.target = self
-@@ -1845,6 +1851,11 @@
+@@ -1845,6 +1888,38 @@
  
      @objc private func resetPosition() {
          overlayWindow.resetPosition()
 +    }
 +
++    @objc private func selectGuitarCharacter(_ sender: NSMenuItem) {
++        guard let value = sender.representedObject as? String,
++              let character = BeagleGuitar.Character(rawValue: value) else { return }
++        BeagleGuitar.selectedCharacter = character
++        BeagleGuitar.enabled = true
++        settingsWindow?.refresh()
++        wakeToActive(immediateRedraw: true)
++    }
++
++    @objc private func selectGuitarAmplifier(_ sender: NSMenuItem) {
++        guard let raw = sender.representedObject as? String, let amp = BeagleGuitar.Amplifier(rawValue: raw) else { return }
++        BeagleGuitar.selectedAmplifier = amp
++        BeagleGuitar.enabled = true
++        settingsWindow?.refresh()
++        wakeToActive(immediateRedraw: true)
++    }
++
++    @objc private func selectGuitar(_ sender: NSMenuItem) {
++        guard let rawValue = sender.representedObject as? String,
++              let model = BeagleGuitar.Guitar(rawValue: rawValue) else { return }
++        BeagleGuitar.enabled = true
++        BeagleGuitar.selectedGuitar = model
++        settingsWindow?.refresh()
++        wakeToActive(immediateRedraw: true)
++    }
++
 +    @objc private func toggleBeagleGuitar() {
 +        BeagleGuitar.enabled.toggle()
++        settingsWindow?.refresh()
 +        wakeToActive(immediateRedraw: true)
      }
  
@@ -57,7 +121,15 @@
      var rotation: CGFloat
  }
  
-@@ -764,11 +769,19 @@
+@@ -661,6 +666,7 @@
+     var pupilScale = Spring1D(1.0)
+     var huntIntensity = Spring1D(0)  // 0 = normal slit pupils, 1 = full hunting crouch + big round boba pupils!
+     var scruffDrag = Spring1D(0)      // 0 = seated, 1 = picked up by neck scruff
++    var guitarLiftSwing = Spring1D(0) // Dampened swing of the suspended instrument.
+     var scruffSwing = Spring1D(0)     // horizontal pendulum sway while dragged (+ = trails left when dragged right)
+     var scruffSwingY = Spring1D(0)    // vertical inertia while dragged (+ = stretches down when lifted up, - = floats up when dropped)
+     var scruffTailSwing = Spring1D(0) // looser secondary tail whip/billow while dragged
+@@ -764,11 +770,19 @@
      private(set) var rightPawTyping = false
  
      // Keycap glow & press depths
@@ -77,7 +149,7 @@
      private var lastBadgeTime: CFTimeInterval = 0
  
      // Time & blink
-@@ -856,7 +869,9 @@
+@@ -856,7 +870,9 @@
          let vk = key.visualKey
          keyGlow[vk] = 1.0
  
@@ -88,7 +160,7 @@
          lastTypedPoint = pt
  
          // Snap memory to the appropriate paw with lively bounce velocity
-@@ -944,7 +959,7 @@
+@@ -944,7 +960,7 @@
  
          // Spawn floating keycap badge
          if CatSettings.shared.showKeyBadges {
@@ -97,7 +169,7 @@
          }
      }
  
-@@ -1118,7 +1133,7 @@
+@@ -1118,7 +1134,7 @@
          headOffsetY.velocity += 18
      }
  
@@ -106,7 +178,7 @@
          if now - lastBadgeTime < 0.38 {
              badgeCascadeIndex = (badgeCascadeIndex + 1) % 6
          } else {
-@@ -1129,14 +1144,24 @@
+@@ -1129,14 +1145,24 @@
          // Spread fast bursts gracefully so they stay readable like "F O J F E A"
          let spreadOffsets: [CGFloat] = [-10, 14, -22, 26, 2, 36]
          let dx = spreadOffsets[badgeCascadeIndex] + CGFloat.random(in: -3...3)
@@ -135,21 +207,32 @@
              rotation: CGFloat.random(in: -0.07...0.07)
          )
          nextBadgeID += 1
-@@ -1173,6 +1198,13 @@
+@@ -1173,6 +1199,14 @@
          let orderedKeys = scripted?.orderedKeys ?? engine.pressedOrder
          let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
          let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
 +        if BeagleGuitar.enabled {
 +            let screen = engine.screenFrame(containing: curMouseLoc)
-+            let height = max(1, screen.height)
-+            let normalizedY = (curMouseLoc.y - screen.minY) / height
-+            let target = min(1, max(0, 0.5 + (normalizedY - 0.5) * 1.7))
++            let x = (curMouseLoc.x - screen.midX) / max(1, screen.width)
++            let y = (curMouseLoc.y - screen.midY) / max(1, screen.height)
++            // Project the pointer onto the rising diagonal of the guitar neck.
++            let target = min(1, max(0, 0.5 + 1.2 * (x + y)))
 +            beagleGuitarMotion.fret += (target - beagleGuitarMotion.fret) * (1 - exp(-22 * dt))
 +        }
          let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
          let curRightMouse = scripted?.rightMouseDown ?? engine.rightMouseDown
          let curOtherMouse = scripted?.otherMouseDown ?? engine.otherMouseDown
-@@ -1368,7 +1400,7 @@
+@@ -1357,6 +1391,9 @@
+         scruffDrag.step(dt: dt, stiffness: 190, damping: 17)
+         if !isScruffDragging && scruffDrag.value < 0.005 { scruffStartedHoldingPen = false }
+         scruffSwing.step(dt: dt, stiffness: 92, damping: 7.4)
++        guitarLiftSwing.target = isScruffDragging && BeagleGuitar.enabled
++            ? 0.78 * tanh(scruffDragDx / 9.0) : 0
++        guitarLiftSwing.step(dt: dt, stiffness: 68, damping: 5.6)
+         scruffSwingY.step(dt: dt, stiffness: 108, damping: 8.4)
+         scruffTailSwing.step(dt: dt, stiffness: 58, damping: 5.2)
+         let scruff = max(0, min(1, scruffDrag.value))
+@@ -1368,7 +1405,7 @@
  
          // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
          // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
@@ -158,7 +241,7 @@
              fastTypeAccum = 0
              angerBurstTimer = 0
              angerCooldown = max(0, angerCooldown - dt)
-@@ -1887,10 +1919,15 @@
+@@ -1887,10 +1924,15 @@
          // 9. Update floating keycaps
          for i in floatingKeycaps.indices.reversed() {
              floatingKeycaps[i].age += dt
@@ -179,20 +262,60 @@
              }
 --- a/Sources/CatRenderer.swift
 +++ b/Sources/CatRenderer.swift
-@@ -207,6 +207,12 @@
+@@ -199,6 +199,13 @@
+     /// Scale v around c by k; returns v untouched when k == 1 so default shapes stay bit-identical.
+     private static func around(_ v: CGFloat, _ c: CGFloat, _ k: CGFloat) -> CGFloat { k == 1 ? v : c + (v - c) * k }
+ 
++    private static let playingRestHead = CGPoint(x: CatPhysics.seatAnchor.x + 8, y: 136)
++
++    private static func playingHeadCenter(_ physics: CatPhysics, at now: CFTimeInterval) -> CGPoint {
++        CGPoint(x: playingRestHead.x + physics.bodyShiftX.value + physics.headYaw.value * 4.5,
++                y: playingRestHead.y + sin(physics.time * 2.3) * 1.6 * 0.8 + physics.beagleGuitarMotion.flash(now) * 2.2)
++    }
++
+     /// Hit test in 360x320 logical canvas coordinates for smart click-through & petting.
+     static func hitTest(point p: CGPoint, physics: CatPhysics, showPermissionPill: Bool) -> CatHitZone {
+         if showPermissionPill,
+@@ -207,6 +214,27 @@
          }
  
          let skin = CatSettings.shared.activeSkin
-+        if BeagleGuitar.enabled, physics.sleepiness < 0.65, physics.scruffDrag.value < 0.35 {
-+            let hx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value + 8
-+            if hypot((p.x - hx) / 81, (p.y - 139) / 63) <= 1 { return .head }
-+            if CGRect(x: 132, y: 169, width: 179, height: 117).contains(p) { return .body }
++        if BeagleGuitar.enabled {
++            let playingHead = playingHeadCenter(physics, at: CACurrentMediaTime())
++            let shift = CGPoint(x: playingHead.x - playingRestHead.x, y: playingHead.y - playingRestHead.y)
++            let lift = physics.scruffDrag.value
++            let nap = lift < 0.18 && (physics.sleepiness > 0.65 || physics.lieIntensity.value > 0.48)
++            if nap, BeagleGuitar.selectedCharacter == .cavalier {
++                let center = BeagleGuitar.cavalierNapHead
++                if hypot((p.x - center.x) / 72, (p.y - center.y) / 56) <= 1 { return .head }
++                let torso = CGRect(x: center.x - 15, y: center.y + 25, width: 123, height: 49)
++                return torso.contains(p) || BeagleGuitar.amplifierFrame.insetBy(dx: -12, dy: 0).contains(p) ? .body : .none
++            }
++            let headX = nap ? BeagleGuitar.sleepingHeadCenter.x : playingHead.x
++            let headY = nap ? BeagleGuitar.sleepingHeadCenter.y : playingHead.y - lift * 30
++            if hypot((p.x - headX) / 81, (p.y - headY) / 63) <= 1 { return .head }
++            let playingPoint = CGPoint(x: p.x - shift.x, y: p.y - shift.y)
++            let bodyPoint = nap ? p : playingPoint
++            if CGRect(x: 132, y: 169 - lift * 30, width: 179, height: 117).contains(bodyPoint)
++                || BeagleGuitar.amplifierFrame.contains(p)
++                || (!nap && BeagleGuitar.containsInstrument(playingPoint)) { return .body }
 +            return .none
 +        }
          if skin.renderStyle == .douni || skin.renderStyle == .beagle {
              let loaf = max(0, min(1, physics.douniLoafBlend.value))
              let loafS = loaf * loaf * (3.0 - 2.0 * loaf)
-@@ -4454,68 +4460,75 @@
+@@ -408,6 +436,10 @@
+             if !physics.floatingKeycaps.isEmpty {
+                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
+             }
++            if hasCanvasTransform { ctx.restoreGState() }
++            if showEdit {
++                drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale, rotationDeg: rotationDeg, flipped: flipped)
++            }
+             if !isPreview && showPermissionPill {
+                 drawPermissionPill(in: ctx, text: permissionPillText)
+             }
+@@ -4454,68 +4486,75 @@
          let yawShift = physics.headYaw.value * 2.5
          let earX = 43.0 * cf
          let earY: CGFloat = 2.0
@@ -215,12 +338,6 @@
 -        ctx.setLineWidth(6.2)
 -        ctx.addPath(band)
 -        ctx.strokePath()
--
--        // Specular highlight along top of headband
--        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
--        ctx.setLineWidth(1.6)
--        ctx.addPath(band)
--        ctx.strokePath()
 +            // 1. Over-head arch band
 +            let band = CGMutablePath()
 +            band.move(to: CGPoint(x: -earX + yawShift * 0.4, y: earY - 4.0))
@@ -233,6 +350,17 @@
 +            ctx.addPath(band)
 +            ctx.strokePath()
  
+-        // Specular highlight along top of headband
+-        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
+-        ctx.setLineWidth(1.6)
+-        ctx.addPath(band)
+-        ctx.strokePath()
++            // Specular highlight along top of headband
++            ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
++            ctx.setLineWidth(1.6)
++            ctx.addPath(band)
++            ctx.strokePath()
+ 
 -        // 2. Left & right cushioned over-ear cups
 -        for side in [-1.0, 1.0] as [CGFloat] {
 -            let cx = side * earX + yawShift * 0.55
@@ -241,19 +369,6 @@
 -            ctx.saveGState()
 -            ctx.translateBy(x: cx, y: cy)
 -            ctx.rotate(by: tilt)
-+            // Specular highlight along top of headband
-+            ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor)
-+            ctx.setLineWidth(1.6)
-+            ctx.addPath(band)
-+            ctx.strokePath()
- 
--            // Soft inner ear cushion
--            ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
--            ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
--
--            // Outer matte shell
--            ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
--            ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
 +            // 2. Left & right cushioned over-ear cups
 +            for side in [-1.0, 1.0] as [CGFloat] {
 +                let cx = side * earX + yawShift * 0.55
@@ -263,19 +378,25 @@
 +                ctx.translateBy(x: cx, y: cy)
 +                ctx.rotate(by: tilt)
  
+-            // Soft inner ear cushion
+-            ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
+-            ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
++                // Soft inner ear cushion
++                ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
++                ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
+ 
+-            // Outer matte shell
+-            ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
+-            ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
++                // Outer matte shell
++                ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
++                ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
+ 
 -            // Glowing accent ring pulsing gently with the beat
 -            ctx.setStrokeColor(NSColor(srgbRed: ar, green: ag, blue: ab, alpha: 0.88 * beatPulse).cgColor)
 -            ctx.setLineWidth(1.7)
 -            ctx.strokeEllipse(in: CGRect(x: side * 2.4 - 4.0, y: -8.2, width: 8.0, height: 16.4))
 -            ctx.restoreGState()
-+                // Soft inner ear cushion
-+                ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.96).cgColor)
-+                ctx.fillEllipse(in: CGRect(x: -side * 1.5 - 5.2, y: -12.0, width: 10.4, height: 24.0))
-+
-+                // Outer matte shell
-+                ctx.setFillColor(NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 0.99).cgColor)
-+                ctx.fillEllipse(in: CGRect(x: side * 2.0 - 6.6, y: -13.2, width: 13.2, height: 26.4))
-+
 +                // Glowing accent ring pulsing gently with the beat
 +                ctx.setStrokeColor(accent.withAlphaComponent(0.88 * beatPulse).cgColor)
 +                ctx.setLineWidth(1.7)
@@ -312,7 +433,7 @@
              let nScale: CGFloat = 0.78 + 0.28 * sin(cyc * 3.1416)
  
              ctx.saveGState()
-@@ -4550,7 +4563,6 @@
+@@ -4550,7 +4589,6 @@
              ctx.restoreGState()
          }
  
@@ -320,19 +441,18 @@
      }
  
      private static func drawHeadFeatures(
-@@ -5799,26 +5811,40 @@
+@@ -5799,26 +5837,40 @@
  
      // MARK: - Floating Mechanical Keycap Popups
  
 -    private static var keycapLabelCache: [String: (attr: NSAttributedString, size: CGSize)] = [:]
--
--    private static func cachedKeycapLabel(_ text: String) -> (attr: NSAttributedString, size: CGSize) {
--        if let hit = keycapLabelCache[text] { return hit }
 +    private struct KeycapLabelStyle: Hashable {
 +        let label: String
 +        let onAmplifier: Bool
 +    }
-+
+ 
+-    private static func cachedKeycapLabel(_ text: String) -> (attr: NSAttributedString, size: CGSize) {
+-        if let hit = keycapLabelCache[text] { return hit }
 +    private static var keycapLabelCache: [KeycapLabelStyle: (attr: NSAttributedString, size: CGSize)] = [:]
 +
 +    private static func cachedKeycapLabel(_ text: String, onAmplifier: Bool = false) -> (attr: NSAttributedString, size: CGSize) {
@@ -370,7 +490,7 @@
          for badge in physics.floatingKeycaps {
              let progress = badge.age / badge.lifetime
              // Spring pop-in scale (starts crisp and readable immediately!)
-@@ -5833,9 +5859,10 @@
+@@ -5833,9 +5885,10 @@
                  scale = 1.0
              }
  
@@ -383,7 +503,7 @@
              let attrStr = cached.attr
              let strSize = cached.size
              let w: CGFloat = max(23, ceil(strSize.width) + 12)
-@@ -5854,7 +5881,7 @@
+@@ -5854,7 +5907,7 @@
              ctx.addPath(basePath)
              ctx.fillPath()
  
@@ -392,7 +512,7 @@
              let faceRect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
              let facePath = CGPath(roundedRect: faceRect, cornerWidth: 5.2, cornerHeight: 5.2, transform: nil)
              ctx.setFillColor(faceColor)
-@@ -5862,7 +5889,7 @@
+@@ -5862,7 +5915,7 @@
              ctx.fillPath()
  
              ctx.setStrokeColor(strokeColor)
@@ -401,7 +521,7 @@
              ctx.addPath(facePath)
              ctx.strokePath()
  
-@@ -6107,9 +6134,12 @@
+@@ -6107,9 +6160,12 @@
      // MARK: - Beagle Duodong (比格瞳 · 彩蛋限定) Layered Sprite Rig
  
      private static func drawBeagleSpritePivot(in ctx: CGContext, _ key: String, px: CGFloat, py: CGFloat, ax: CGFloat, ay: CGFloat, sc: CGFloat, rot: CGFloat = 0, flipX: Bool = false) {
@@ -417,7 +537,7 @@
          ctx.saveGState()
          ctx.translateBy(x: px, y: py)
          if rot != 0 { ctx.rotate(by: rot) }
-@@ -6134,6 +6164,7 @@
+@@ -6134,6 +6190,7 @@
          flipped: Bool,
          marquee: Bool
      ) {
@@ -425,7 +545,7 @@
          let scruff = max(0, min(1, physics.scruffDrag.value))
          let scruffS = smoothstep(0.0, 1.0, scruff)
          let lie = max(0, min(1, physics.lieIntensity.value))
-@@ -6190,7 +6221,7 @@
+@@ -6190,7 +6247,7 @@
          let blinking = physics.blinkProgress > 0.55
  
          let drawV2DeskOnly: (CGFloat, CGFloat) -> Void = { alpha, dropY in
@@ -434,8 +554,24 @@
              ctx.saveGState()
              ctx.setAlpha(alpha)
              ctx.translateBy(x: deskTx, y: deskTy + dropY)
-@@ -6236,6 +6267,25 @@
-                 drawBeagleSprite(in: ctx, "bubble", cx: hx - 1 * sc, cy: hy + 51 * sc, sc: bubSc)
+@@ -6227,15 +6284,37 @@
+         }
+ 
+         let drawFace: (CGFloat, CGFloat, CGFloat, String) -> Void = { hx, hy, sc, mode in
+-            let gx = gazeX * sc, gy = gazeY * sc
+-            if mode == "sleep" {
++            let gx = mode == "liftStill" ? 0 : gazeX * sc
++            let gy = mode == "liftStill" ? 0 : gazeY * sc
++            if mode == "sleep" || mode == "napQuiet" {
+                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx - 54 * sc, cy: hy + 18 * sc, sc: sc)
+                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx + 24 * sc, cy: hy + 28 * sc, sc: sc, flipX: true)
+                 drawBeagleSprite(in: ctx, "nose", cx: hx - 28 * sc, cy: hy + 50 * sc, sc: sc)
+-                let bubSc = sc * (0.88 + 0.18 * sin(t * 2.2))
+-                drawBeagleSprite(in: ctx, "bubble", cx: hx - 1 * sc, cy: hy + 51 * sc, sc: bubSc)
++                if mode == "sleep" {
++                    let bubSc = sc * (0.88 + 0.18 * sin(t * 2.2))
++                    drawBeagleSprite(in: ctx, "bubble", cx: hx - 1 * sc, cy: hy + 51 * sc, sc: bubSc)
++                }
                  return
              }
 +            if mode == "singing" || (mode == "happy" && BeagleGuitar.enabled) {
@@ -460,32 +596,160 @@
              if blinking && mode != "angry" && mode != "lift" {
                  drawBeagleSprite(in: ctx, "eyeClosed", cx: hx - 54 * sc, cy: hy + 16 * sc, sc: sc)
                  drawBeagleSprite(in: ctx, "eyeClosed", cx: hx + 26 * sc, cy: hy + 26 * sc, sc: sc, flipX: true)
-@@ -6326,6 +6376,63 @@
-             return
+@@ -6274,7 +6353,7 @@
          }
  
+         // Pose 5: Scruff-Lifted Dangling Beagle (stationary head, fixed-root swinging limbs & tail, 2 hind paws)
+-        if scruffS > 0.35 {
++        if !BeagleGuitar.enabled && scruffS > 0.35 {
+             drawV2DeskOnly(1.0 - smoothstep(0.0, 0.48, scruffS), scruffS * 28.0)
+             let swing = max(-0.5, min(0.5, physics.scruffSwing.value))
+             let hx = seatX - 18
+@@ -6302,7 +6381,7 @@
+         }
+ 
+         // Pose 4: Curled Sleeping Beagle (visible hind paw + correct L/R ears matching 比格11.psd)
+-        if sleepS > 0.45 {
++        if !BeagleGuitar.enabled && sleepS > 0.45 {
+             drawV2DeskOnly(1.0 - smoothstep(0.45, 0.80, sleepS), smoothstep(0.45, 0.80, sleepS) * 34.0)
+             let slAlpha = smoothstep(0.45, 0.65, sleepS)
+             let hx = seatX - 30
+@@ -6321,8 +6400,172 @@
+             drawBeagleSprite(in: ctx, "sleepFrontPaw", cx: hx + 38 * S, cy: hy + 78 * S, sc: S)
+             ctx.restoreGState()
+             if physics.musicIntensity > 0.01 {
++                drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
++            }
++            return
++        }
++
 +        if BeagleGuitar.enabled {
 +            let scale: CGFloat = 0.66
++            if BeagleGuitar.selectedCharacter == .cavalier, scruffS > 0.35 || sleepS > 0.45 {
++                let isLifted = scruffS > 0.35
++                let sway = max(-0.82, min(0.82, physics.guitarLiftSwing.value))
++                let nap = BeagleGuitar.cavalierNapHead
++                let head = isLifted
++                    ? CGPoint(x: seatX - 3 - sway * 4, y: 151 - scruffS * 30 + physics.scruffSwingY.value * 5)
++                    : CGPoint(x: nap.x, y: nap.y + breath * 0.45)
++
++                func drawDog() {
++                    ctx.saveGState()
++                    ctx.translateBy(x: head.x, y: head.y)
++                    ctx.saveGState()
++                    if isLifted {
++                        ctx.translateBy(x: 1, y: 61)
++                        ctx.scaleBy(x: 0.90, y: 0.63)
++                    } else {
++                        ctx.translateBy(x: 60, y: 45 - breath * 0.45)
++                        ctx.rotate(by: -1.16)
++                        ctx.scaleBy(x: 0.76, y: 0.94)
++                    }
++                    drawBeagleSprite(in: ctx, "body", cx: 0, cy: 0, sc: scale)
++                    ctx.restoreGState()
++
++                    if !isLifted {
++                        for side: CGFloat in [-1, 1] {
++                            let root = CGPoint(x: 22 + side * 8, y: 33 - breath * 0.45)
++                            let tip = CGPoint(x: 33 + side * 12, y: 61 - breath * 0.45)
++                            BeagleGuitar.drawPosePaw(in: ctx, shoulder: root, tip: tip, width: 12)
++                        }
++                    }
++
++                    ctx.restoreGState()
++                    drawHead()
++                }
++
++                func drawHead() {
++                    ctx.saveGState()
++                    ctx.translateBy(x: head.x, y: head.y)
++                    if isLifted {
++                        // Small rear fold conveys the lift without changing the face or adding a hand.
++                        let fold = CGMutablePath()
++                        fold.move(to: CGPoint(x: -12, y: -49))
++                        fold.addCurve(to: CGPoint(x: 15, y: -49),
++                                      control1: CGPoint(x: -2, y: -64), control2: CGPoint(x: 5, y: -64))
++                        fold.closeSubpath()
++                        ctx.setFillColor(CGColor(srgbRed: 0.78, green: 0.53, blue: 0.36, alpha: 1))
++                        ctx.setStrokeColor(CGColor(srgbRed: 0.204, green: 0.157, blue: 0.129, alpha: 1))
++                        ctx.setLineWidth(2.1)
++                        ctx.setLineJoin(.round)
++                        ctx.addPath(fold)
++                        ctx.drawPath(using: .fillStroke)
++                    } else {
++                        ctx.rotate(by: -0.16)
++                    }
++
++                    drawBeagleSpritePivot(in: ctx, "earR", px: -70 * scale, py: -61 * scale,
++                                         ax: 0.5, ay: 0.10, sc: scale, rot: isLifted ? sway * 0.10 : 0)
++                    drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: scale)
++                    drawFace(0, 0, scale, isLifted ? "liftStill" : "napQuiet")
++                    drawBeagleSpritePivot(in: ctx, "earL", px: 91 * scale, py: -41 * scale,
++                                         ax: 0.5, ay: 0.10, sc: scale, rot: isLifted ? sway * 0.14 : 0)
++                    ctx.restoreGState()
++                }
++
++                if isLifted {
++                    BeagleGuitar.drawLiftedGuitar(in: ctx, head: head, sway: sway, drawDog: drawDog, drawFrontPaws: {
++                        BeagleGuitar.drawLiftedPaw(in: ctx, head: head, side: -1, sway: sway)
++                        BeagleGuitar.drawLiftedPaw(in: ctx, head: head, side: 1, sway: sway)
++                    }, drawHead: drawHead)
++                } else {
++                    BeagleGuitar.drawRestingGuitar(in: ctx)
++                    drawDog()
++                }
++                drawMusicHeadphones(in: ctx, center: head, physics: physics, eyeTheme: eyeTheme, skin: skin)
++                return
++            }
++            if sleepS > 0.45 {
++                let anchor = BeagleGuitar.sleepingHeadCenter
++                let hx = anchor.x
++                let hy = anchor.y + breath * 0.50
++                drawBeagleSprite(in: ctx, "body", cx: hx + 62, cy: hy + 24, sc: scale * 0.92, rot: -.pi / 2.7)
++                ctx.saveGState()
++                ctx.translateBy(x: hx, y: hy)
++                ctx.rotate(by: -0.15)
++                drawBeagleSpritePivot(in: ctx, "earR", px: -44, py: -36, ax: 0.5, ay: 0.10, sc: scale, rot: 0.38)
++                drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: scale)
++                drawFace(0, 0, scale, "sleep")
++                drawBeagleSpritePivot(in: ctx, "earL", px: 60, py: -26, ax: 0.5, ay: 0.10, sc: scale, rot: -0.49)
++                ctx.restoreGState()
++                if physics.musicIntensity > 0.01 {
++                    drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
++                }
++                return
++            }
 +            let now = CACurrentMediaTime()
 +            let motion = physics.beagleGuitarMotion
 +            let activity = motion.flash(now)
-+            let hx = seatX + 8 + physics.headYaw.value * 4.5
-+            let hy = 136 + breath * 0.8 + activity * 2.2
-+            let earBob = sin(t * 2.3 - 0.5) * 0.03 - activity * 0.045
++            let playingHead = playingHeadCenter(physics, at: now)
++            let hx = playingRestHead.x
++            let hy = playingRestHead.y
++            let swing = max(-0.46, min(0.46, physics.scruffSwing.value)) * scruffS
++            let earBob = sin(t * 2.3 - 0.5) * 0.03 - activity * 0.045 - swing * 0.23
 +            let reaction = physics.guitarReactionsAllowed ? motion.reaction(now) : .idle
 +            let faceMode: String
 +            switch reaction {
++            case _ where scruffS > 0.35: faceMode = "lift"
 +            case .singing: faceMode = "singing"
 +            case .angry: faceMode = "angry"
 +            case .idle: faceMode = happy > 0.22 ? "happy" : "idle"
 +            }
++            // All playing attachments and the guitar share this body transform.
++            // The amplifier and combo count remain fixed on the desktop canvas.
++            ctx.saveGState()
++            ctx.translateBy(x: playingHead.x,
++                            y: playingHead.y - 28 * scruffS + physics.scruffSwingY.value * 5 * scruffS)
++            ctx.rotate(by: swing * 0.44)
++            ctx.translateBy(x: -hx, y: -hy)
 +            let hasStandingBody = BeagleGuitar.parts["body"] != nil
 +            let bodyHeight = hasStandingBody ? BeagleGuitar.standingBodyHeight : 1
 +            let bodyOffsetX: CGFloat = hasStandingBody ? 4 : 12
 +            let originalHalfHeight = (BeagleAtlas.rects["body"]?.height ?? 79) * 0.5
 +            let bodyCenter = 98 + originalHalfHeight * (bodyHeight - 1)
-+            drawBeagleSprite(in: ctx, "body", cx: hx + bodyOffsetX * scale, cy: hy + bodyCenter * scale, sc: scale)
 +            let head = CGPoint(x: hx, y: hy)
++            BeagleGuitar.drawRearPlayingStrap(in: ctx, head: head)
++            drawBeagleSprite(in: ctx, "body", cx: hx + bodyOffsetX * scale, cy: hy + bodyCenter * scale, sc: scale)
 +            BeagleGuitar.draw(in: ctx, head: head, motion: motion, now: now)
 +            BeagleGuitar.drawHeadLayer(in: ctx, center: head) {
 +                ctx.saveGState()
@@ -506,7 +770,8 @@
 +                drawBeagleSpritePivot(in: ctx, "earL", px: 91 * scale, py: -41 * scale, ax: 0.5, ay: 0.10, sc: scale, rot: -earBob)
 +                ctx.restoreGState()
 +            }
-+            if faceMode == "singing" || faceMode == "happy" {
++            BeagleGuitar.drawComboImpacts(in: ctx, motion: motion, now: now)
++            if BeagleGuitar.singingNotes && (faceMode == "singing" || faceMode == "happy") {
 +                let opacity = faceMode == "singing" ? motion.singingNoteOpacity(now) : happy
 +                let accent = eyeTheme.primaryColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.79, green: 0.95, blue: 0.25, alpha: 1)
 +                ctx.saveGState()
@@ -515,15 +780,13 @@
 +                drawMusicNotes(in: ctx, phase: t * 7, spread: 72, anchorY: 0, accent: accent)
 +                ctx.restoreGState()
 +            } else if physics.musicIntensity > 0.01 {
-+                drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
-+            }
+                 drawMusicHeadphones(in: ctx, center: CGPoint(x: hx, y: hy), physics: physics, eyeTheme: eyeTheme, skin: skin)
+             }
++            ctx.restoreGState()
 +            BeagleGuitar.drawComboCounter(in: ctx, motion: motion, now: now)
-+            return
-+        }
-+
-         // Helper: draw Beagle paw segment in V2Space from shoulder to tip (natural short chubby reach!)
-         let drawBeagleV2Paw: (CGPoint, CGPoint) -> Void = { sh, tip in
-             let dx = tip.x - sh.x
+             return
+         }
+ 
 --- a/Sources/InputEngine.swift
 +++ b/Sources/InputEngine.swift
 @@ -286,7 +286,8 @@
@@ -563,3 +826,212 @@
      -Osize
      -framework AppKit
      -framework CoreGraphics
+--- a/Sources/OverlayWindow.swift
++++ b/Sources/OverlayWindow.swift
+@@ -1769,6 +1769,63 @@
+         }
+ 
+         if activeTab == 0 {
++            addCard(rows: 7) { card, rh in
++                card.addSubview(makeLabel(tr("启用吉他手", "Enable Guitarist", "Включить гитариста"), yPos: 3, width: 340))
++                card.addSubview(makeSwitch(BeagleGuitar.enabled, action: #selector(onToggleGuitarist(_:)), yPos: 3))
++                addRowDivider(card, yPos: 3 + rh)
++                let guitarY = 3 + rh
++                card.addSubview(makeLabel(tr("吉他系列", "Guitar family", "Серия гитары"), yPos: guitarY, width: 90))
++                let guitar = NSPopUpButton(frame: NSRect(x: 104, y: guitarY + 8, width: 340, height: 26))
++                for family in BeagleGuitar.GuitarFamily.allCases {
++                    guitar.addItem(withTitle: family.rawValue)
++                }
++                guitar.selectItem(withTitle: BeagleGuitar.selectedGuitar.family.rawValue)
++                guitar.target = self
++                guitar.action = #selector(onSelectGuitarFamily(_:))
++                card.addSubview(guitar)
++                addRowDivider(card, yPos: 3 + rh * 2)
++                card.addSubview(makeLabel(tr("扫弦与 HIT 连击特效", "Strum and HIT effects", "Эффекты комбо"), yPos: 3 + rh * 2, width: 340))
++                card.addSubview(makeSwitch(BeagleGuitar.comboEffects, action: #selector(onToggleGuitarCombo(_:)), yPos: 3 + rh * 2))
++                addRowDivider(card, yPos: 3 + rh * 3)
++                card.addSubview(makeLabel(tr("唱歌时飘出音符", "Floating notes while singing", "Ноты при пении"), yPos: 3 + rh * 3, width: 340))
++                card.addSubview(makeSwitch(BeagleGuitar.singingNotes, action: #selector(onToggleGuitarNotes(_:)), yPos: 3 + rh * 3))
++                let characterY = 3 + rh * 4
++                addRowDivider(card, yPos: characterY)
++                card.addSubview(makeLabel(tr("吉他手角色", "Character", "Персонаж"), yPos: characterY, width: 90))
++                let characterMenu = NSPopUpButton(frame: NSRect(x: 104, y: characterY + 8, width: 340, height: 26))
++                for character in BeagleGuitar.Character.allCases {
++                    characterMenu.addItem(withTitle: character.title)
++                    characterMenu.lastItem?.representedObject = character.rawValue
++                    if character == BeagleGuitar.selectedCharacter { characterMenu.select(characterMenu.lastItem) }
++                }
++                characterMenu.target = self
++                characterMenu.action = #selector(onSelectGuitarCharacter(_:))
++                card.addSubview(characterMenu)
++                let colorY = 3 + rh * 5
++                addRowDivider(card, yPos: colorY)
++                card.addSubview(makeLabel(tr("吉他配色", "Guitar finish", "Цвет гитары"), yPos: colorY, width: 90))
++                let colors = NSPopUpButton(frame: NSRect(x: 104, y: colorY + 8, width: 340, height: 26))
++                for model in BeagleGuitar.selectedGuitar.family.colors {
++                    colors.addItem(withTitle: model.title)
++                    colors.lastItem?.representedObject = model.rawValue
++                    if model == BeagleGuitar.selectedGuitar { colors.select(colors.lastItem) }
++                }
++                colors.target = self
++                colors.action = #selector(onSelectGuitar(_:))
++                card.addSubview(colors)
++                let ampY = 3 + rh * 6
++                addRowDivider(card, yPos: ampY)
++                card.addSubview(makeLabel(tr("音箱", "Amplifier", "Усилитель"), yPos: ampY, width: 90))
++                let amps = NSPopUpButton(frame: NSRect(x: 104, y: ampY + 8, width: 340, height: 26))
++                for amp in BeagleGuitar.Amplifier.allCases {
++                    amps.addItem(withTitle: amp.title)
++                    amps.lastItem?.representedObject = amp.rawValue
++                    if amp == BeagleGuitar.selectedAmplifier { amps.select(amps.lastItem) }
++                }
++                amps.target = self
++                amps.action = #selector(onSelectGuitarAmplifier(_:))
++                card.addSubview(amps)
++            }
+             addCard(rows: 9) { card, rh in
+                 // Row 0: Cat Skin + inline Rename / Delete (only when custom skin active)
+                 let hasCustomActive = !s.customSkin.isEmpty && SkinLibrary.shared.skin(id: s.customSkin) != nil
+@@ -2356,9 +2413,59 @@
+ 
+     @objc private func onToggleDragAnim() {
+         CatSettings.shared.enableDragAnimation = (dragAnimSwitch?.isOn == true)
++        onSettingsChanged?()
++    }
++
++    @objc private func onToggleGuitarist(_ sender: KuroSwitchControl) {
++        BeagleGuitar.enabled = sender.isOn
++        onSettingsChanged?()
++    }
++
++    @objc private func onSelectGuitarCharacter(_ sender: NSPopUpButton) {
++        guard let value = sender.selectedItem?.representedObject as? String,
++              let character = BeagleGuitar.Character(rawValue: value) else { return }
++        BeagleGuitar.selectedCharacter = character
++        BeagleGuitar.enabled = true
+         onSettingsChanged?()
++        refresh()
+     }
+ 
++    @objc private func onSelectGuitarFamily(_ sender: NSPopUpButton) {
++        guard let value = sender.titleOfSelectedItem, let family = BeagleGuitar.GuitarFamily(rawValue: value),
++              family != BeagleGuitar.selectedGuitar.family, let model = family.colors.first else { return }
++        BeagleGuitar.selectedGuitar = model
++        BeagleGuitar.enabled = true
++        onSettingsChanged?()
++        refresh()
++    }
++
++    @objc private func onSelectGuitarAmplifier(_ sender: NSPopUpButton) {
++        guard let value = sender.selectedItem?.representedObject as? String,
++              let amp = BeagleGuitar.Amplifier(rawValue: value) else { return }
++        BeagleGuitar.selectedAmplifier = amp
++        BeagleGuitar.enabled = true
++        onSettingsChanged?()
++    }
++
++    @objc private func onSelectGuitar(_ sender: NSPopUpButton) {
++        guard let rawValue = sender.selectedItem?.representedObject as? String,
++              let model = BeagleGuitar.Guitar(rawValue: rawValue) else { return }
++        BeagleGuitar.selectedGuitar = model
++        BeagleGuitar.enabled = true
++        onSettingsChanged?()
++        refresh()
++    }
++
++    @objc private func onToggleGuitarCombo(_ sender: KuroSwitchControl) {
++        BeagleGuitar.comboEffects = sender.isOn
++        onSettingsChanged?()
++    }
++
++    @objc private func onToggleGuitarNotes(_ sender: KuroSwitchControl) {
++        BeagleGuitar.singingNotes = sender.isOn
++        onSettingsChanged?()
++    }
++
+     @objc private func onToggleAnger() {
+         CatSettings.shared.enableAnger = (angerSwitch?.isOn == true)
+         onSettingsChanged?()
+--- a/Sources/main.swift
++++ b/Sources/main.swift
+@@ -94,7 +94,16 @@
+             p.eyeGaze.x.value = 0
+             p.eyeGaze.y.value = 0
+         }),
+-        ("2. 2.5D Head Turn Left-Up", { p in
++        (BeagleGuitar.enabled ? "2. Guitarist Body-side Fret" : "2. 2.5D Head Turn Left-Up", { p in
++            if BeagleGuitar.enabled {
++                p.beagleGuitarMotion.fret = 0
++                if let argument = CommandLine.arguments.firstIndex(of: "--preview-guitar-body-x"),
++                   argument + 1 < CommandLine.arguments.count,
++                   let value = Double(CommandLine.arguments[argument + 1]) {
++                    p.bodyShiftX.value = CGFloat(value)
++                }
++                return
++            }
+             p.leftPaw.x.value = CatPhysics.mouseBaseCenter.x + 2
+             p.leftPaw.y.value = CatPhysics.mouseBaseCenter.y - 3
+             p.bodyShiftX.value = -9
+@@ -105,7 +114,14 @@
+             p.eyeGaze.x.value = -0.78
+             p.eyeGaze.y.value = -0.58
+         }),
+-        ("3. 2.5D Head Turn Right-Down", { p in
++        (BeagleGuitar.enabled ? "3. Guitarist Combo" : "3. 2.5D Head Turn Right-Down", { p in
++            if BeagleGuitar.enabled {
++                let now = CACurrentMediaTime() - 0.035
++                for i in 0..<10 {
++                    p.beagleGuitarMotion.tap(now - Double(9 - i) * 0.082)
++                }
++                return
++            }
+             let burst: [PhysicalKey] = [.j, .o, .e, .a]
+             for (i, k) in burst.enumerated() {
+                 p.triggerKeyDown(k)
+@@ -123,7 +139,11 @@
+             p.eyeGaze.x.value = 0.65
+             p.eyeGaze.y.value = 0.72
+         }),
+-        ("4. Hunting Mode! (Round Boba Eyes)", { p in
++        (BeagleGuitar.enabled ? "4. Guitarist Nap" : "4. Hunting Mode! (Round Boba Eyes)", { p in
++            if BeagleGuitar.enabled {
++                p.lieIntensity.value = 1
++                return
++            }
+             p.leftPaw.x.value = CatPhysics.mouseBaseCenter.x + 2
+             p.leftPaw.y.value = CatPhysics.mouseBaseCenter.y - 3
+             p.huntIntensity.value = 1.0
+@@ -136,7 +156,17 @@
+             p.eyeGaze.x.value = -0.50
+             p.eyeGaze.y.value = -0.22
+         }),
+-        ("5. Gaming 3-Key + Hind Foot!", { p in
++        (BeagleGuitar.enabled ? "5. Guitarist Lift" : "5. Gaming 3-Key + Hind Foot!", { p in
++            if BeagleGuitar.enabled {
++                p.scruffDrag.value = 1
++                p.scruffSwing.value = 0.36
++                if let argument = CommandLine.arguments.firstIndex(of: "--preview-guitar-sway"),
++                   argument + 1 < CommandLine.arguments.count,
++                   let value = Double(CommandLine.arguments[argument + 1]) {
++                    p.guitarLiftSwing.value = CGFloat(value)
++                }
++                return
++            }
+             p.triggerKeyDown(.w)
+             p.triggerKeyDown(.leftShift)
+             p.triggerKeyDown(.space)
+--- a/docs/PRODUCT_PROGRESS.md
++++ b/docs/PRODUCT_PROGRESS.md
+@@ -88,6 +88,12 @@
+ 
+ ## 三、历史版本更新与 Bug 修复全量记录
+ 
++### 吉他手本地试用版（macOS）
++
++- 左右拖拽时琴身按阻尼惯性回摆。扫弦火花绘制在角色前景，持续窗口延长，连击达到 8 HIT 时在右侧显示无描边计数。演奏时吉他、两只手与背带共用狗身的位置变换，跟鼠标移动时保留标定位置。
++
++- 查理王拎起时保持正脸。按标定琴钉、肩点与估算的琴体重心解算悬挂位置，左背带绕到身体后、右背带压在手臂前且藏在头耳后，吉他盖住后脚，缩短的前爪盖在吉他上。演奏时左侧背带同样在身体后方，最左把位接近指板靠琴身的一端，掌部绕到琴后。睡觉沿用靠音箱的姿势。
++
+ ### `v1.7.1`（2026-12-02）
+ 
+ - **专属音乐软件耳机检测重构（不再被自身呼噜/敲击音误触发）**：三端取消「全局声卡有声音即戴耳机」兜底，改为严格识别可信音乐播放器（网易云音乐、Apple Music、QQ 音乐、Spotify、酷狗、酷我、汽水音乐、YouTube Music 桌面端、Tidal、洛雪音乐、foobar2000、IINA、VLC 等）且排除 KuroCat 自身与浏览器/通讯软件：
