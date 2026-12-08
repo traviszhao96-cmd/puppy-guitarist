@@ -94,7 +94,19 @@ score = 标题相似 0.52 + 歌手相似 0.28 + 时长吻合 0.20
 曲库**不给调性**。改用官方 30 秒试听片段本地估算：
 
 - iTunes 的 `previewUrl` 与 Deezer 的 `preview` 都返回 `Access-Control-Allow-Origin: *`，**浏览器可直接 fetch 并解码**，不需要 ffmpeg、不需要采集权限。
-- 用与 `solo-analysis-worker.js` 相同的 Krumhansl 轮廓打分，6 首已知调性的曲子命中 5 首（唯一偏差是 `Get Lucky` 判 F# 小调，实际常标 B 小调，同属五度关系争议）。
+- 用与 `solo-analysis-worker.js` 相同的 Krumhansl 轮廓打分。已核对调性的 6 首命中 5 首：
+
+| 曲目 | 试听判定 | 已知调性 |
+|---|---|---|
+| 晴天 | G major (0.961 / margin 0.208) | G major ✅ |
+| 稻香 | E major (0.950 / 0.257) | E major ✅ |
+| Tears in Heaven | A major (0.899 / 0.233) | A major ✅ |
+| Let It Be | C major (0.937 / 0.187) | C major ✅ |
+| 倔强 | A major (0.896 / 0.196) | A major ✅ |
+| Get Lucky | F♯ minor (0.805 / 0.117) | 常标 B minor，五度关系争议 |
+
+- **margin < 0.025 一律判「待定」**，不输出猜测。实测 `Hell At Home` 的 margin 只有 0.012，属于两个调性打平，页面显示「待定」而不是给一个错答案。
+- 30 秒片段只覆盖部分段落，遇到转调多的曲子仍会偏。界面标「估算」，不标「确认」。
 - 离线校验脚本：`node tests/preview-key-check.cjs '<json>'`。
 
 ### 仍未解决
