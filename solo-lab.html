@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Puppy Guitarist · 打字独奏</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f1ede3; color: #282820; font: 16px/1.6 system-ui, sans-serif; }
+    main { width: min(100% - 32px, 820px); margin: clamp(24px, 6vw, 72px) auto; }
+    header { margin-bottom: 24px; }
+    a { color: #67513d; }
+    h1 { margin: 6px 0 0; font-size: clamp(2.1rem, 6vw, 3.8rem); line-height: 1.16; letter-spacing: -.06em; }
+    p { margin: 4px 0; }
+    .controls, .track, .play { padding: clamp(17px, 4vw, 28px); border-radius: 14px; margin-bottom: 12px; }
+    .controls { background: #fffcf3; border: 1px solid #d8cebc; }
+    .track { background: #e8e8da; border: 1px solid #d2d3c3; }
+    .track h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    .tone-studio h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    .tone-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+    .tone-controls input { min-width: 0; width: 100%; accent-color: #95512e; }
+    .tone-controls output { color: #67513d; font-variant-numeric: tabular-nums; }
+    .track dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; margin: 0 0 12px; }
+    .track dl div:first-child { grid-column: 1 / -1; }
+    .track dt { color: #55594d; font-size: .82rem; }
+    .track dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+    .track input[type="file"], .track audio { max-width: 100%; }
+    .track [hidden] { display: none; }
+    .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+    .row:last-child { margin-bottom: 0; }
+    label { display: grid; gap: 4px; font-size: .87rem; }
+    select, input[type="number"], input[type="text"], button { font: inherit; color: inherit; padding: 6px 10px; border: 1px solid #bcb09b; border-radius: 7px; background: #fffdf6; }
+    input[type="number"] { width: 5.8em; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .55; }
+    #start { background: #95512e; color: #fffdf6; border-color: #95512e; font-weight: 650; }
+    #capture-native { background: #46563e; color: #fffdf6; border-color: #46563e; font-weight: 650; }
+    .play { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, .85fr); align-items: center; gap: 18px; min-height: 158px; background: #2d312b; color: #f7edda; outline-offset: 4px; }
+    .meter { display: flex; gap: 6px; margin: 11px 0 6px; }
+    .meter span { height: 7px; flex: 1; border-radius: 8px; background: #545a4d; }
+    .meter .current { background: #d69568; }
+    #note { min-height: 1.6em; color: #ebc591; font-weight: 700; }
+    #play-note { color: #282820; }
+    .play details { margin-top: 10px; color: #d8cfbe; font-size: .85rem; }
+    .play summary { cursor: pointer; }
+    #readout { color: #d8cfbe; font-variant-numeric: tabular-nums; }
+    .play canvas { display: block; width: 100%; height: auto; }
+    @media (max-width: 520px) { .play { grid-template-columns: minmax(0, 1fr); gap: 4px; } .play canvas { max-width: 230px; justify-self: center; } .tone-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .hint { font-size: .88rem; color: #554f43; }
+    .now { background: #fffcf3; border: 1px solid #d8cebc; border-radius: 14px; padding: clamp(17px, 4vw, 28px); margin-bottom: 12px; }
+    .now h2 { font-size: 1.15rem; margin: 0 0 12px; }
+    .now-body { display: flex; gap: 16px; align-items: flex-start; }
+    #now-cover { border-radius: 8px; background: #e8e8da; object-fit: cover; flex: none; }
+    #now-cover:not([src]) { visibility: hidden; }
+    .now-text { min-width: 0; }
+    .now-text p { margin: 0 0 2px; overflow-wrap: anywhere; }
+    #now-title { font-size: 1.05rem; font-weight: 650; }
+    .now-meter { height: 6px; border-radius: 6px; background: #e2ddcf; margin: 14px 0 12px; overflow: hidden; }
+    .now-meter span { display: block; height: 100%; width: 0; background: #95512e; transition: width .3s linear; }
+    .now-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .now-facts div { display: grid; gap: 2px; }
+    .now-facts b { font-variant-numeric: tabular-nums; font-weight: 650; }
+    .row .hint { flex: 1; min-width: 140px; }
+    .badge { font-size: .8rem; padding: 3px 9px; border-radius: 999px; border: 1px solid #bcb09b; background: #fffdf6; white-space: nowrap; }
+    .badge[data-level="high"] { background: #dfe8d7; border-color: #97a986; }
+    .badge[data-level="medium"] { background: #f6ecd6; border-color: #c9b487; }
+    .badge[data-level="low"] { background: #f3ded8; border-color: #c69a8c; }
+    [data-state="playing"] #now-title::before { content: "▶ "; color: #95512e; }
+    [data-state="paused"] #now-title::before { content: "❙❙ "; color: #8a8070; }
+    @media (max-width: 520px) { .now-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="index.html">返回 Puppy Guitarist</a>
+    <h1>打字独奏</h1>
+    <p>每敲一次，小狗就弹一个音。打字快慢会影响下一条乐句。</p>
+  </header>
+  <section class="controls" aria-label="伴奏与独奏设置">
+    <div class="row">
+      <label>伴奏<select id="backing"><option value="builtIn">内置 12 小节 Blues</option><option value="external">跟着外部播放器</option><option value="file">本地音频文件</option></select></label>
+      <label>独奏主音<select id="key"></select></label>
+      <label>乐句<select id="style"><option value="blues">布鲁斯</option><option value="rock">摇滚</option><option value="major">大调五声音阶</option></select></label>
+      <label>独奏速度 BPM<input id="bpm" type="number" min="45" max="210" value="96"></label>
+    </div>
+    <div class="row">
+      <button id="start" type="button">开始试听</button>
+      <button id="tap" type="button">跟拍点按</button>
+    </div>
+    <p class="hint" id="backing-hint"></p>
+  </section>
+  <section class="now" id="now-card" data-state="idle" aria-labelledby="now-heading">
+    <h2 id="now-heading">正在播放 · 曲库直读</h2>
+    <div class="now-body">
+      <img id="now-cover" alt="" width="96" height="96">
+      <div class="now-text">
+        <p id="now-title">等待播放器</p>
+        <p id="now-artist" class="hint"></p>
+        <p id="now-album" class="hint"></p>
+      </div>
+    </div>
+    <div class="now-meter"><span id="now-progress"></span></div>
+    <div class="now-facts">
+      <div><span class="hint">进度</span><b id="now-clock">--:-- / --:--</b></div>
+      <div><span class="hint">速度</span><b id="now-bpm">—</b></div>
+      <div><span class="hint">调性</span><b id="now-key">—</b></div>
+      <div><span class="hint">来源</span><b id="now-source">—</b></div>
+    </div>
+    <div class="row">
+      <button id="now-watch" type="button">跟随播放器</button>
+      <span id="now-confidence" class="badge" hidden></span>
+      <span id="now-status" class="hint" role="status"></span>
+    </div>
+  </section>
+  <section class="track" aria-labelledby="track-heading">
+    <h2 id="track-heading">伴奏信息</h2>
+    <dl>
+      <div><dt>曲目</dt><dd id="track-title">内置 12 小节 Blues</dd></div>
+      <div><dt>调性 / 主音</dt><dd id="track-key">A · 内置设定</dd></div>
+      <div><dt>速度</dt><dd id="track-tempo">96 BPM · 内置设定</dd></div>
+    </dl>
+    <div id="shared-controls" hidden>
+      <label class="row">手动填写曲目<input id="external-title" type="text" autocomplete="off" maxlength="180" placeholder="曲名 / 艺人"></label>
+      <div class="row">
+        <button id="capture-native" type="button" disabled>直接采集网易云</button>
+        <button id="share" type="button">浏览器共享音频</button>
+        <button id="cancel-share" type="button" hidden>取消分析</button>
+      </div>
+    </div>
+    <div id="file-controls" hidden>
+      <label>选择要分析的音频<input id="track-file" type="file" accept="audio/*,.m4a,.flac,.ogg,.opus"></label>
+      <audio id="track-audio" controls hidden></audio>
+    </div>
+    <p class="hint" id="track-status" role="status"></p>
+    <button id="apply-analysis" type="button" hidden>将估算值用于独奏</button>
+  </section>
+  <section class="play" id="play" tabindex="0" aria-label="打字弹奏区">
+    <div>
+      <p id="readout" role="status">点「开始试听」，然后用当前页面打字。</p>
+      <div class="meter" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <p id="note" aria-hidden="true"></p>
+      <p id="phrase"></p>
+      <button id="play-note" type="button">弹一下</button>
+      <details id="performance-details">
+        <summary>演奏详情</summary>
+        <p id="performance-last">等待按键</p>
+        <p id="performance-history"></p>
+        <button id="performance-clear" type="button">清除记录</button>
+      </details>
+    </div>
+    <canvas id="guitarist" width="720" height="640" aria-label="随乐句拨弦的吉他小狗"></canvas>
+  </section>
+  <section class="controls tone-studio" aria-labelledby="tone-heading">
+    <h2 id="tone-heading">Tone Studio</h2>
+    <div class="row">
+      <label>音色预设<select id="tone-preset"></select></label>
+      <button id="tone-compare" type="button">试听同一条乐句</button>
+    </div>
+    <p id="tone-description" class="hint"></p>
+    <div class="tone-controls">
+      <label for="tone-gain"><span>Gain <output id="tone-gain-value" aria-hidden="true"></output></span><input type="range" id="tone-gain" min="0" max="100"></label>
+      <label for="tone-tone"><span>Tone <output id="tone-tone-value" aria-hidden="true"></output></span><input type="range" id="tone-tone" min="0" max="100"></label>
+      <label for="tone-reverb"><span>Reverb <output id="tone-reverb-value" aria-hidden="true"></output></span><input type="range" id="tone-reverb" min="0" max="100"></label>
+      <label for="tone-volume"><span>Volume <output id="tone-volume-value" aria-hidden="true"></output></span><input type="range" id="tone-volume" min="0" max="100"></label>
+    </div>
+    <p id="tone-status" class="hint" role="status">正在预加载电吉他干声…</p>
+  </section>
+  <p class="hint">网页试听版。只响应当前页面的按键，演奏引擎只接收按键时间和力度提示。</p>
+</main>
+<script src="spec.js"></script>
+<script src="renderer.js"></script>
+<script src="guitar.js?v=amp-1"></script>
+<script src="solo-phrases.js?v=1"></script>
+<script src="solo-engine.js?v=2"></script>
+<script src="solo-tone.js?v=3"></script>
+<script src="solo-lab.js?v=amp-1"></script>
+<script src="solo-track.js?v=4"></script>
+<script src="solo-now.js?v=1"></script>
+</body>
+</html>

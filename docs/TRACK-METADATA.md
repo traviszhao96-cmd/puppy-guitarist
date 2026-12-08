@@ -64,6 +64,44 @@ AXLandmarkContentInfo  (播放条容器, h=81)
 - 一旦用户点过「拒绝」，同一 bundle id 会被固定在拒绝状态，再点按钮无效。需要 `tccutil reset Accessibility <bundle-id>`（普通终端可执行，但 WorkBuddy 沙箱内被拦截）或更换 bundle id 重新请求。
 - 授权后**无需重启应用**，`AXIsProcessTrusted()` 自检到即可继续。
 
+## 曲库搜索补全（2026-12-08 实测）
+
+辅助功能只给出「歌名 + 歌手 + 时长」。速度与调性走曲库，不采样。实测两条接口已经接入 Solo Lab：
+
+| 端点 | 作用 | 耗时 |
+|---|---|---|
+| `GET /api/track/now` | 一次 AX 快照，返回曲名/歌手/进度/时长/播放态 | 0.10 s |
+| `GET /api/track/resolve?title=..&artist=..&duration=..` | 曲库匹配 + BPM + 封面 + 试听链接 | 0.5–2.0 s |
+
+**切歌到出结果约 1.3–1.9 秒**，不再有 15 秒采样等待。
+
+### 商店地域
+
+`country=cn` 对中文歌返回 **0 条**（实测「晴天 周杰伦」）。可用顺序：`tw` → `hk` → `jp` → `us`。台湾/香港商店对周杰伦、五月天、告五人都能命中，且歌手名是繁体，需靠归一化而非字面相等来比。
+
+### 匹配评分
+
+```
+score = 标题相似 0.52 + 歌手相似 0.28 + 时长吻合 0.20
+```
+
+- 时长吻合：误差 ≤ max(3s, 2%) 记 1.0；≤ max(8s, 6%) 记 0.45；更差记 0，并把总分乘 0.55。
+- 这一条是必要的。否则「After Midnight」会命中 2:23 的短版，「Get Lucky」会命中 8-Bit 翻奏。
+- 置信度：`high` ≥ 0.80 且时长吻合；`medium` ≥ 0.65；其余 `low`，不写缓存。
+
+### 调性（key）
+
+曲库**不给调性**。改用官方 30 秒试听片段本地估算：
+
+- iTunes 的 `previewUrl` 与 Deezer 的 `preview` 都返回 `Access-Control-Allow-Origin: *`，**浏览器可直接 fetch 并解码**，不需要 ffmpeg、不需要采集权限。
+- 用与 `solo-analysis-worker.js` 相同的 Krumhansl 轮廓打分，6 首已知调性的曲子命中 5 首（唯一偏差是 `Get Lucky` 判 F# 小调，实际常标 B 小调，同属五度关系争议）。
+- 离线校验脚本：`node tests/preview-key-check.cjs '<json>'`。
+
+### 仍未解决
+
+- 中文歌的 BPM 大多缺失：Deezer 对华语曲库覆盖薄，返回 `bpm: 0` 或 `null`。此时只显示调性，速度留给用户手填或跟拍。
+- Deezer 文本搜索会串味（「晴天」搜到「Sunny Day」），所以它只用来补 BPM，不参与标题定案。
+
 ## 接入建议
 
 ### 接口设计
