@@ -121,6 +121,12 @@ for (const item of cases) {
       continue;
     }
     const score = `${names[result.best.tonic]} ${result.best.mode}`;
+    // The worker rejects a best score that barely beats its runner up: a
+    // 0.012 margin is a coin flip, not a key.
+    if (result.best.score < .55 || result.margin < .025) {
+      console.log(`${item.name} · ${seconds}s -> undetermined (best ${score} ${result.best.score.toFixed(3)} / margin ${result.margin.toFixed(3)})   expected ${item.expected}`);
+      continue;
+    }
     const ok = score === item.expected;
     if (ok) pass++;
     console.log(`${item.name} · ${seconds}s -> ${score} (${result.best.score.toFixed(3)} / margin ${result.margin.toFixed(3)})   expected ${item.expected} ${ok ? 'OK' : 'MISS'}`);

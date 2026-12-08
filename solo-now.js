@@ -193,6 +193,13 @@
         paintIdle('还没有获得辅助功能授权。授权后会自动接上。');
         return;
       }
+      // A restarting or just-minimized player loses its playbar for a few
+      // seconds. That is a transient, not a state worth reporting as a stop.
+      if (track.state === 'no-playbar' || track.state === 'no-window') {
+        if (signature) return;
+        paintIdle('播放器界面还没就绪，正在重试…');
+        return;
+      }
       if (!track.title) {
         signature = '';
         paintIdle('播放器已就绪，等待歌曲开始。');
