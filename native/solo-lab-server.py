@@ -35,7 +35,8 @@ PROBE_LOCK = threading.Lock()
 PUBLIC_ROOT_FILES = {
     "index.html", "guitar.js", "renderer.js", "spec.js", "preview.js", "strap-editor.html", "strap-preview.js",
     "solo-lab.html", "solo-lab.js", "solo-track.js", "solo-engine.js", "solo-phrases.js", "solo-tone.js",
-    "solo-analysis-worker.js", "solo-now.js",
+    "solo-analysis-worker.js", "solo-now.js", "solo-keys.js",
+    "solo-chroma.js", "solo-capture.js", "solo-identify.js",
 }
 
 
@@ -116,6 +117,10 @@ class SoloLabHandler(SimpleHTTPRequestHandler):
             command.append(artist)
         if duration:
             command.extend(["--duration", duration])
+        # exact=1 means "the player picked this release by hand", so the resolver
+        # must not normalise the version tag away.
+        if (query.get("exact") or [""])[0] in ("1", "true", "yes"):
+            command.append("--exact")
         try:
             completed = subprocess.run(command, capture_output=True, timeout=25, text=True)
         except subprocess.TimeoutExpired:
@@ -160,16 +165,26 @@ class SoloLabHandler(SimpleHTTPRequestHandler):
         if not CAPTURE_LOCK.acquire(blocking=False):
             self.json_reply(HTTPStatus.CONFLICT, {"code": "capture-busy"})
             return
+        query = parse_qs(urlsplit(self.path).query)
+        # The fallback identifier asks for a short window: fingerprinting needs
+        # a few seconds of harmony, not fifteen, and every second of capture is
+        # a second the user is staring at a spinner.
+        seconds = (query.get("seconds") or ["15"])[0]
         try:
-            self.stream_capture()
+            seconds = max(4, min(30, int(seconds)))
+        except ValueError:
+            seconds = 15
+        try:
+            self.stream_capture(seconds)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         finally:
             CAPTURE_LOCK.release()
 
-    def stream_capture(self):
+    def stream_capture(self, seconds=15):
         try:
-            process = subprocess.Popen([CAPTURE, "capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            process = subprocess.Popen([CAPTURE, "capture", str(seconds)],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             self.json_reply(HTTPStatus.SERVICE_UNAVAILABLE, {"code": "bridge-unavailable"})
             return
@@ -186,7 +201,7 @@ class SoloLabHandler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
-            deadline = monotonic() + 45
+            deadline = monotonic() + seconds + 30
             line_buffer = bytearray()
             while monotonic() < deadline:
                 readable, _, _ = select.select([process.stdout, self.connection], [], [], 0.5)

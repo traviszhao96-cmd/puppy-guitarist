@@ -538,8 +538,8 @@ enum BeagleGuitar {
         // head silhouette from this overlay so the strap can pass under the face and ears.
         ctx.saveGState()
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        drawFrontPaws()
         drawStrap(in: ctx, shoulder: rightShoulder, pin: hornPin, bandWidth: 8.6)
+        drawFrontPaws()
         ctx.saveGState()
         ctx.setBlendMode(.destinationOut)
         drawHead()
@@ -577,14 +577,14 @@ enum BeagleGuitar {
         path.addCurve(to: CGPoint(x: -4, y: 15.6), control1: CGPoint(x: 7.2, y: 10.7), control2: CGPoint(x: 3.2, y: 15.9))
     }
 
-    private static func paintArm(_ path: CGPath, ctx: CGContext, fretX: CGFloat, frontDepth: CGFloat? = nil) {
+    private static func paintArm(_ path: CGPath, ctx: CGContext, fretX: CGFloat, compactness: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         ctx.rotate(by: angle)
         ctx.translateBy(x: fretX, y: 0)
-        if let frontDepth {
-            ctx.clip(to: CGRect(x: -24, y: -24, width: 48, height: 24 + frontDepth))
-        }
+        // Near the cutaway, curl the grip in a little rather than clipping the round paw.
+        ctx.translateBy(x: 1.75 * compactness, y: 0)
+        ctx.scaleBy(x: 1 - 0.14 * compactness, y: 1 - 0.17 * compactness)
         ctx.setFillColor(furColor)
         ctx.setStrokeColor(CGColor(red: 0.15, green: 0.13, blue: 0.12, alpha: 1))
         ctx.setLineWidth(1.45)
@@ -667,25 +667,17 @@ enum BeagleGuitar {
         ctx.restoreGState()
     }
 
-    private static func frettingHandFrontDepth(_ motion: Motion) -> CGFloat? {
-        let reach = min(1, max(0, 1 - motion.fret / 0.24))
-        return reach > 0 ? 17 - 10 * reach * reach : nil
-    }
-
-    static func drawFrettingHand(in ctx: CGContext, motion: Motion, behindGuitar: Bool = false) {
-        let frontDepth = frettingHandFrontDepth(motion)
-        if behindGuitar && frontDepth == nil { return }
+    static func drawFrettingHand(in ctx: CGContext, motion: Motion) {
+        let reach = max(0, min(1, 1 - motion.fret / 0.24))
         let hand = CGMutablePath()
         hand.move(to: CGPoint(x: -8, y: 6))
         roundedEnd(hand)
-        paintArm(hand, ctx: ctx, fretX: fretX(for: motion), frontDepth: behindGuitar ? nil : frontDepth)
+        paintArm(hand, ctx: ctx, fretX: fretX(for: motion), compactness: reach * reach)
     }
 
     static func draw(in ctx: CGContext, head: CGPoint, motion: Motion, now: CFTimeInterval) {
         guard let guitar, let paw = (selectedCharacter == .beagle ? BeagleAtlas.sprites["paw"] : strummingPaw) else { return }
         drawFrettingArm(in: ctx, head: head, motion: motion)
-        // At the body-side frets the palm passes behind the pickguard and cutaway.
-        drawFrettingHand(in: ctx, motion: motion, behindGuitar: true)
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         ctx.rotate(by: angle)

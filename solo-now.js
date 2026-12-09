@@ -16,6 +16,11 @@
   const watchButton = byId('now-watch');
   const sourceLabel = byId('now-source');
 
+  const candidatesBox = byId('now-candidates');
+  const candidatesHeading = byId('now-candidates-heading');
+  const candidateList = byId('now-candidate-list');
+  const identifyButton = byId('now-identify');
+
   const nowEndpoint = '/api/track/now';
   const resolveEndpoint = '/api/track/resolve';
   const pollMs = 2000;
@@ -26,8 +31,10 @@
   let timer = null;
   let signature = '';
   let request = null;
+  let current = null;
   let busy = false;
   let keyJob = null;
+  let identifyJob = null;
   let audioContext = null;
 
   const clockToSeconds = text => {
@@ -77,13 +84,121 @@
     }
     if (match.cover) cover.src = match.cover;
     if (match.album) albumText.textContent = [match.album, match.year].filter(Boolean).join(' · ');
-    badge.textContent = analysis.confidence === 'high' ? '曲库已确认'
+    const unconfirmed = analysis.confidence === 'version-unconfirmed' || analysis.reason === 'version-mismatch';
+    // The badge reports the state of the identity, not the numeric confidence:
+    // "found the song but not this recording" is the truth here, and calling it a
+    // weak match would hide the reason the tempo is missing.
+    badge.textContent = unconfirmed ? '版本未确认'
+      : analysis.confidence === 'high' ? '曲库已确认'
       : analysis.confidence === 'medium' ? '曲库疑似匹配' : '曲库弱匹配';
     badge.dataset.level = analysis.confidence;
     bpmText.textContent = bpm ? `${Math.round(bpm)} BPM` : '—';
     sourceLabel.textContent = `曲库 ${match.store} · ${match.duration ? `${match.duration}s` : '时长未知'}`;
-    setStatus(bpm ? `曲库解析完成 · ${Math.round(bpm)} BPM 已送入独奏` : '曲目已对上，速度缺失。');
+    // When the length disagrees, show what the library actually has instead of
+    // presenting one of a dozen live cuts as if it were the recording playing.
+    paintCandidates(analysis, unconfirmed);
+    setStatus(bpm ? `曲库解析完成 · ${Math.round(bpm)} BPM 已送入独奏`
+      : unconfirmed ? '找到了这首歌，但没有这个录音的版本。选一个候选接管，或手动填写曲名。'
+      : '曲目已对上，速度缺失。');
     return match;
+  }
+
+  function paintCandidates(analysis, show) {
+    const rows = (analysis.candidates ?? []).filter(row => row.duration);
+    if (identifyButton) identifyButton.hidden = !show || !rows.some(row => row.preview);
+    if (!show || rows.length === 0) {
+      candidatesBox.hidden = true;
+      candidateList.textContent = '';
+      return;
+    }
+    candidatesBox.hidden = false;
+    candidatesHeading.textContent = `曲库候选 · 当前播放 ${
+      analysis.input?.duration ? formatClock(analysis.input.duration) : '时长未知'}，请选正确版本`;
+    candidateList.textContent = '';
+    for (const row of rows) {
+      const item = document.createElement('li');
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = row.album ? `${row.title} · ${row.album}` : row.title;
+      const facts = document.createElement('div');
+      facts.className = 'facts';
+      const delta = analysis.input?.duration
+        ? `${row.duration - analysis.input.duration > 0 ? '+' : ''}${row.duration - analysis.input.duration}s`
+        : '';
+      facts.textContent = [formatClock(row.duration), delta, row.store, row.artist].filter(Boolean).join(' · ');
+      meta.append(name, facts);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '选这个';
+      button.addEventListener('click', () => {
+        for (const other of candidateList.querySelectorAll('button')) other.dataset.picked = 'false';
+        button.dataset.picked = 'true';
+        adopt(row, analysis);
+      });
+      // The fingerprint pass can name a winner on its own; marking the row it
+      // chose lets the user see the claim next to the evidence for it.
+      item.dataset.title = row.title;
+      item.dataset.duration = String(row.duration);
+      item.append(meta, button);
+      candidateList.append(item);
+    }
+  }
+
+  function markScored(scored) {
+    for (const item of candidateList.querySelectorAll('li[data-title]')) {
+      const score = scored.find(row => row.title === item.dataset.title && String(row.duration) === item.dataset.duration);
+      if (!score) continue;
+      const facts = item.querySelector('.facts');
+      const label = score.failed ? '下载失败' : `声音匹配 ${score.score.toFixed(2)}`;
+      facts.textContent = `${facts.textContent} · ${label}`;
+      item.dataset.score = score.score.toFixed(3);
+    }
+    const ordered = [...candidateList.querySelectorAll('li[data-title]')].sort(
+      (left, right) => Number(right.dataset.score ?? -1) - Number(left.dataset.score ?? -1));
+    for (const item of ordered) candidateList.append(item);
+  }
+
+  function formatClock(seconds) {
+    const value = Math.max(0, Math.round(Number(seconds) || 0));
+    return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+  }
+
+  // Adopting a candidate means: this is the version I am hearing. Re-resolve by
+  // its own title/artist/duration so the tempo and cover come from that exact
+  // release rather than from the rejected best guess.
+  async function adopt(row, analysis) {
+    setStatus(`已选《${row.title}》，正在按这个版本取值…`);
+    const params = new URLSearchParams({title: row.title});
+    if (row.artist) params.set('artist', row.artist);
+    if (row.duration) params.set('duration', String(row.duration));
+    params.set('exact', '1');
+    try {
+      const response = await fetch(`${resolveEndpoint}?${params}`, {cache: 'no-store'});
+      if (!response.ok) throw new Error(String(response.status));
+      const next = await response.json();
+      paintCandidates(next, false);
+      if (next.match) {
+        if (next.match.cover) cover.src = next.match.cover;
+        albumText.textContent = [next.match.album, next.match.year].filter(Boolean).join(' · ') || albumText.textContent;
+        sourceLabel.textContent = `曲库 ${next.match.store} · ${next.match.duration ? `${next.match.duration}s` : '时长未知'}`;
+      }
+      bpmText.textContent = next.bpm ? `${Math.round(next.bpm)} BPM` : '—';
+      badge.hidden = false;
+      badge.dataset.level = next.confidence;
+      badge.textContent = next.confidence === 'high' ? '曲库已确认' : '已按所选版本';
+      if (next.key) paintKey(next.key);
+      badge.dataset.level = next.confidence === 'high' ? 'high' : 'medium';
+      const tail = next.bpm ? `${Math.round(next.bpm)} BPM 已送入独奏`
+        : '这个版本曲库没有 BPM，可手动填速度';
+      setStatus(`已按《${row.title}》${formatClock(row.duration)} 接管 · ${tail}`);
+      if (next.bpm || next.key) {
+        window.dispatchEvent(new CustomEvent('solo-track-resolved', {detail: {track: null, analysis: next}}));
+      }
+    } catch {
+      setStatus('按所选版本取值失败，稍后自动重试。');
+    }
   }
 
   function paintKey(key) {
@@ -127,10 +242,60 @@
     });
   }
 
+  async function runIdentify(analysis) {
+    if (!identifyButton || identifyJob || !analysis?.candidates?.length) return;
+    identifyJob = new AbortController();
+    const {signal} = identifyJob;
+    identifyButton.disabled = true;
+    identifyButton.textContent = '采样中…';
+    try {
+      const result = await SoloIdentify.identify({
+        candidates: analysis.candidates,
+        signal,
+        onStatus: setStatus,
+      });
+      if (signal.aborted) return;
+      if (result.reason === 'unavailable') {
+        setStatus('识别模块没有加载，刷新页面后重试。');
+        return;
+      }
+      if (result.reason === 'silent') {
+        setStatus('采样里几乎没有音乐，识别不了。确认歌曲在播放后重试。');
+        return;
+      }
+      if (result.reason === 'no-preview') {
+        setStatus('这些候选没有试听片段，无法用声音比对。');
+        return;
+      }
+      markScored(result.scored);
+      const [best, next] = result.scored;
+      if (result.accept) {
+        // A confirmed fingerprint is the answer to "which cut", so take the
+        // route the user would otherwise take by hand.
+        identifyButton.textContent = `已识别 · ${best.score.toFixed(2)}`;
+        setStatus(`声音比对确认是《${best.title}》${formatClock(best.duration)}，正在接管…`);
+        await adopt(best, analysis);
+        return;
+      }
+      identifyButton.textContent = '重新采样';
+      setStatus(result.reason === 'ambiguous'
+        ? `声音比对没拉开差距：${best.title.slice(0, 18)} ${best.score.toFixed(2)} / ${next.title.slice(0, 18)} ${next.score.toFixed(2)}，请手动选。`
+        : `声音比对最佳只有 ${best?.score.toFixed(2) ?? '0.00'}，不够确认，请手动选。`);
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      setStatus(SoloIdentify.captureIssues[error.message] ?? '采样识别失败，可稍后重试。');
+    } finally {
+      identifyButton.disabled = false;
+      if (identifyButton.textContent === '采样中…') identifyButton.textContent = '采样识别版本';
+      identifyJob = null;
+    }
+  }
+
   async function resolve(track) {
     const key = `${track.title}\u0000${track.artist || ''}\u0000${track.duration || ''}`;
     const cached = resolved.get(key);
     if (cached) {
+      current = cached;
       paintResolution(cached);
       if (cached.key) paintKey(cached.key);
       return;
@@ -147,6 +312,7 @@
       if (!response.ok) throw new Error(String(response.status));
       const analysis = await response.json();
       if (signal.aborted) return;
+      current = analysis;
       resolved.set(key, analysis);
       const match = paintResolution(analysis);
       if (match && !analysis.key) {
@@ -171,6 +337,17 @@
     } catch (error) {
       if (error.name === 'AbortError') return;
       setStatus('曲库搜索没有响应，稍后会自动重试。');
+    }
+  }
+
+  // Distinguish "the server is gone" from "this one poll failed". Without this
+  // the card blames the service for a closed NetEase window.
+  async function serviceDown() {
+    try {
+      const response = await fetch('/api/solo-audio/status', {cache: 'no-store'});
+      return !response.ok;
+    } catch {
+      return true;
     }
   }
 
@@ -214,7 +391,12 @@
       await resolve(track);
     } catch (error) {
       if (error.name === 'AbortError') return;
-      setStatus('本地服务没有响应。确认 Solo Lab 服务在运行。');
+      // A fetch failure here is usually the player, not the server: the endpoint
+      // answers even when NetEase is closed and returns state no-playbar. Only
+      // say the service is down when the probe itself could not be reached.
+      setStatus(await serviceDown()
+        ? '本地服务没有响应。确认 Solo Lab 服务在运行。'
+        : '播放器暂时没有响应，正在重试…');
     } finally {
       busy = false;
     }
@@ -236,6 +418,8 @@
     timer = null;
     request?.abort();
     request = null;
+    identifyJob?.abort();
+    identifyJob = null;
     watchButton.textContent = '跟随播放器';
     watchButton.dataset.active = 'false';
     signature = '';
@@ -243,6 +427,7 @@
   }
 
   watchButton.addEventListener('click', () => (watching ? stop() : start()));
+  identifyButton?.addEventListener('click', () => runIdentify(current));
   window.addEventListener('pagehide', stop);
   paintIdle('点「跟随播放器」后，切歌即自动曲库检索。');
   setTimeout(start, 200);

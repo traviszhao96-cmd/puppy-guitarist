@@ -81,13 +81,20 @@ def duration_fit(read, candidate):
 
     The player UI rounds to the nearest second and remasters drift a second or
     two, so a small delta is not evidence of a different track. A large delta is.
+
+    The old bands were far too generous: at 368 seconds they allowed 22 seconds
+    of drift, which let a 349 second live cut outrank the real studio take and
+    get painted as a match. Percentages do not scale the way intuition expects
+    here either, because a live version and a studio version of the same song
+    routinely sit 15-30 seconds apart. The gate is now absolute and tight, and
+    anything beyond it is reported as an unconfirmed version rather than a match.
     """
     if not read or not candidate:
         return 0.5
     delta = abs(read - candidate)
-    if delta <= max(3, read * 0.02):
+    if delta <= 3:
         return 1.0
-    if delta <= max(8, read * 0.06):
+    if delta <= 8:
         return 0.45
     return 0.0
 
@@ -173,19 +180,32 @@ def _score(read_title, read_artist, read_duration, candidate):
 
 
 def _confidence(evidence):
+    """High needs the title, the artist AND the length to agree.
+
+    Title and artist alone are not enough: every store returns a dozen live and
+    remastered cuts of a well-known song, all with the right name and the right
+    band. Without the length agreeing, the honest answer is "I found the song but
+    not this recording", which is a separate state from "weak match".
+    """
     score, fit = evidence["score"], evidence["duration"]
-    if score >= 0.80 and fit >= 0.45:
+    if fit >= 1.0 and score >= 0.80:
         return "high"
-    if score >= 0.65 and fit >= 0.45:
+    if fit >= 0.45 and score >= 0.80:
+        return "medium"
+    if fit >= 0.45 and score >= 0.65:
         return "medium"
     if score >= 0.80:
-        return "medium"
+        return "version-unconfirmed"
     return "low"
 
 
-def resolve(title, artist, duration=None):
-    read_title = normalize_title(title)
-    read_artist = normalize_artist(artist)
+def resolve(title, artist, duration=None, exact=False):
+    # exact=True is used when the player picked a specific release out of the
+    # candidate list. In that case stripping "(Live)" would throw away the very
+    # part that distinguishes it, and the resolver would hand back the same
+    # rejected studio-length row the user just refused.
+    read_title = title.strip() if exact else normalize_title(title)
+    read_artist = artist.strip() if exact else normalize_artist(artist)
     result = {
         "input": {"title": title, "artist": artist, "duration": duration},
         "normalized": {"title": read_title, "artist": read_artist},
@@ -226,10 +246,19 @@ def resolve(title, artist, duration=None):
             continue
         if read_artist and evidence["artist"] < 0.35:
             continue
+        if exact:
+            # A hand-picked release has to match the chosen string closely AND be
+            # the right length. Loose matches here would recreate the original
+            # problem instead of fixing it.
+            if evidence["title"] < 0.85 or evidence["duration"] < 0.45:
+                continue
         scored.append({**candidate, "evidence": evidence})
     scored.sort(key=lambda item: -item["evidence"]["score"])
+    # preview travels with the candidate because it is the only way to settle
+    # "which of these live cuts is playing": the text evidence cannot, and the
+    # fallback identifier needs a reference excerpt to compare against.
     result["candidates"] = [
-        {key: item[key] for key in ("title", "artist", "duration", "store", "origin", "evidence")}
+        {key: item[key] for key in ("title", "artist", "album", "duration", "store", "origin", "preview", "evidence")}
         for item in scored[:5]
     ]
 
@@ -243,14 +272,20 @@ def resolve(title, artist, duration=None):
         key: best[key] for key in ("title", "artist", "album", "duration", "year", "cover", "preview", "store", "origin", "id")
     }
     result["match"]["evidence"] = evidence
-    if evidence["duration"] == 0:
+    if result["confidence"] == "version-unconfirmed":
+        result["reason"] = "version-unconfirmed"
+    elif evidence["duration"] == 0:
         result["reason"] = "version-mismatch"
     elif result["confidence"] == "low":
         result["reason"] = "weak-match"
     else:
         result["reason"] = "matched"
 
-    if result["confidence"] != "low":
+    # BPM comes from Deezer, which indexes by title and artist and does not care
+    # which cut the player has. Feeding it a release that is known to be the wrong
+    # length would attach a tempo that does not belong to what is being heard, so
+    # only a confirmed or plausible version gets a tempo.
+    if result["confidence"] in ("high", "medium"):
         _attach_bpm(result, scored, read_title, read_artist, duration)
     return result
 
@@ -307,6 +342,8 @@ def main():
     parser.add_argument("title")
     parser.add_argument("artist", nargs="?", default="")
     parser.add_argument("--duration", default=None, help="seconds or mm:ss")
+    parser.add_argument("--exact", action="store_true",
+                        help="the caller picked this exact release; do not strip version tags")
     arguments = parser.parse_args()
     duration = arguments.duration
     if not duration:
@@ -315,7 +352,8 @@ def main():
         duration = parse_clock(duration)
     else:
         duration = int(duration)
-    print(json.dumps(resolve(arguments.title, arguments.artist, duration), ensure_ascii=False))
+    print(json.dumps(resolve(arguments.title, arguments.artist, duration, exact=arguments.exact),
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

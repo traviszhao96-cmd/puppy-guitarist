@@ -1,10 +1,14 @@
 (() => {
   'use strict';
 
-  const guitar = new Image();
+  let guitar = new Image();
   guitar.src = 'assets/stratocaster-sunburst.png';
-  const amplifier = new Image();
+  const guitarImages = new Map([['stratocaster-sunburst.png', guitar]]);
+  let guitarRequest = 0;
+  let amplifier = new Image();
   amplifier.src = 'assets/marshall-stack.png';
+  const ampImages = new Map([['marshall-stack.png', amplifier]]);
+  let ampRequest = 0;
   const headLayer = document.createElement('canvas');
   const headContext = headLayer.getContext('2d');
   const furColor = '#fcf1e8';
@@ -67,6 +71,32 @@
 
   window.KuroGuitar = {
     ready: Promise.all([guitar.decode(), amplifier.decode()]),
+    // Swapping the body image is a real load, not a repaint: decode first so the
+    // first frame after the switch is the new guitar and not a blank one.
+    async setGuitar(file = 'stratocaster-sunburst.png') {
+      const request = ++guitarRequest;
+      if (!guitarImages.has(file)) {
+        const image = new Image();
+        image.src = 'assets/' + file;
+        guitarImages.set(file, image);
+      }
+      const image = guitarImages.get(file);
+      await image.decode();
+      if (request === guitarRequest) guitar = image;
+    },
+    // The active model, so callers can restore or compare without keeping state.
+    guitarFile: () => guitar.src.split('/').pop(),
+    async setAmplifier(file = 'marshall-stack.png') {
+      const request = ++ampRequest;
+      if (!ampImages.has(file)) {
+        const image = new Image();
+        image.src = 'assets/' + file;
+        ampImages.set(file, image);
+      }
+      const image = ampImages.get(file);
+      await image.decode();
+      if (request === ampRequest) amplifier = image;
+    },
     drawAmplifier(ctx) {
       const width = 91;
       const height = width * amplifier.naturalHeight / amplifier.naturalWidth;
@@ -119,7 +149,11 @@
       ctx.restore();
     },
     drawFrettingHand(ctx, state) {
+      const reach = Math.max(0, Math.min(1, 1 - (state.fretPosition || 0) / 0.24));
+      const compactness = reach ** 2;
       beginGrip(ctx, fretX(state));
+      ctx.translate(1.75 * compactness, 0);
+      ctx.scale(1 - 0.14 * compactness, 1 - 0.17 * compactness);
       ctx.moveTo(-8, 6);
       roundedEnd(ctx);
       // Fill closes the cap against the wrist; the stroke leaves that seam open.

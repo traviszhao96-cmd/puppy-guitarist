@@ -1,0 +1,58 @@
+--- a/Sources/AppDelegate.swift
++++ b/Sources/AppDelegate.swift
+@@ -132,13 +132,17 @@
+                 guard let self else { return }
+                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
+                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
+-                KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
++                if !GuitarSolo.shared.play(key: key) {
++                    KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
++                }
+                 self.wakeToActive()
+             }
+         }
+         engine.onKeyUp = { key in
+             DispatchQueue.main.async {
+-                KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
++                if !GuitarSolo.shared.isActive {
++                    KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
++                }
+             }
+         }
+         KeySoundEngine.shared.configure(profile: CatSettings.shared.keySoundProfile,
+@@ -810,6 +814,8 @@
+         }
+         amplifierItem.submenu = amplifierMenu
+         guitarMenu.addItem(amplifierItem)
++        guitarMenu.addItem(.separator())
++        guitarMenu.addItem(GuitarSolo.shared.menuItem())
+         guitarItem.submenu = guitarMenu
+         menu.addItem(guitarItem)
+ 
+--- a/build.sh
++++ b/build.sh
+@@ -13,6 +13,7 @@
+ 
+ cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+ ditto "$ROOT/Resources/BeagleGuitar" "$RES_DIR/BeagleGuitar"
++ditto "$ROOT/Resources/GuitarSolo" "$RES_DIR/GuitarSolo"
+ # Localized Info.plist strings (permission prompt text) for zh-Hans / en / ru.
+ for lproj in "$ROOT"/Resources/*.lproj; do
+     [ -d "$lproj" ] && cp -R "$lproj" "$RES_DIR/"
+@@ -96,6 +97,8 @@
+     "$ROOT/Sources/CatPhysics.swift"
+     "$ROOT/Sources/BeagleAtlas.swift"
+     "$ROOT/Sources/BeagleGuitar.swift"
++    "$ROOT/Sources/GuitarSolo.swift"
++    "$ROOT/Sources/GuitarSoloAudio.swift"
+     "$ROOT/Sources/CatRenderer.swift"
+     "$ROOT/Sources/KeySound.swift"
+     "$ROOT/Sources/CoatPatterns.swift"
+@@ -115,6 +118,7 @@
+     -framework IOKit
+     -framework CoreAudio
+     -framework AVFoundation
++    -framework JavaScriptCore
+     -framework GameController
+     -framework ApplicationServices
+     -framework Carbon

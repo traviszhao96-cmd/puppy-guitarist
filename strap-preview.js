@@ -203,8 +203,8 @@
         layerCtx.resetTransform();
         layerCtx.clearRect(0, 0, layer.width, layer.height);
         layerCtx.setTransform(target.getTransform());
-        drawFrontPaws(layerCtx);
         strap(layerCtx, 'right');
+        drawFrontPaws(layerCtx);
         layerCtx.globalCompositeOperation = 'destination-out';
         drawHead(layerCtx);
         layerCtx.globalCompositeOperation = 'source-over';

@@ -26,11 +26,12 @@
     .track dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
     .track input[type="file"], .track audio { max-width: 100%; }
     .track [hidden] { display: none; }
-    .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+    .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
     .row:last-child { margin-bottom: 0; }
     label { display: grid; gap: 4px; font-size: .87rem; }
-    select, input[type="number"], input[type="text"], button { font: inherit; color: inherit; padding: 6px 10px; border: 1px solid #bcb09b; border-radius: 7px; background: #fffdf6; }
-    input[type="number"] { width: 5.8em; }
+    select, input[type="number"], input[type="text"], button { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid #bcb09b; border-radius: 7px; background: #fffdf6; }
+    .row select { max-width: 168px; }
+    input[type="number"] { width: 4.6em; }
     button { cursor: pointer; }
     button:disabled { cursor: default; opacity: .55; }
     #start { background: #95512e; color: #fffdf6; border-color: #95512e; font-weight: 650; }
@@ -47,6 +48,14 @@
     .play canvas { display: block; width: 100%; height: auto; }
     @media (max-width: 520px) { .play { grid-template-columns: minmax(0, 1fr); gap: 4px; } .play canvas { max-width: 230px; justify-self: center; } .tone-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .hint { font-size: .88rem; color: #554f43; }
+    .mode-switch { display: grid; gap: 4px; font-size: .87rem; }
+    .mode-switch-label { color: #554f43; }
+    .mode-switch-track { position: relative; display: inline-flex; padding: 3px; gap: 2px; border: 1px solid #bcb09b; border-radius: 9px; background: #fffdf6; }
+    .mode-switch-track input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+    .mode-switch-track label { padding: 4px 12px; border-radius: 6px; cursor: pointer; color: #554f43; white-space: nowrap; transition: background .12s, color .12s; }
+    .mode-switch-track label:hover { background: #f2ebdc; }
+    .mode-switch-track input:checked + label { background: #95512e; color: #fffdf6; font-weight: 650; }
+    .mode-switch-track input:focus-visible + label { outline: 2px solid #95512e; outline-offset: 1px; }
     .now { background: #fffcf3; border: 1px solid #d8cebc; border-radius: 14px; padding: clamp(17px, 4vw, 28px); margin-bottom: 12px; }
     .now h2 { font-size: 1.15rem; margin: 0 0 12px; }
     .now-body { display: flex; gap: 16px; align-items: flex-start; }
@@ -65,6 +74,19 @@
     .badge[data-level="high"] { background: #dfe8d7; border-color: #97a986; }
     .badge[data-level="medium"] { background: #f6ecd6; border-color: #c9b487; }
     .badge[data-level="low"] { background: #f3ded8; border-color: #c69a8c; }
+    .badge[data-level="version-unconfirmed"] { background: #efe3f0; border-color: #b394b8; }
+    .now-candidates { margin-top: 12px; border-top: 1px solid #e2ddcf; padding-top: 12px; }
+    .now-candidates[hidden] { display: none; }
+    .now-candidates h3 { font-size: .88rem; margin: 0 0 8px; color: #554f43; font-weight: 600; }
+    .now-candidates ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .now-candidates li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+    .now-candidates .meta { min-width: 0; }
+    .now-candidates .name { overflow-wrap: anywhere; }
+    .now-candidates .facts { color: #6d6558; font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .now-candidates button { padding: 4px 10px; font-size: .84rem; white-space: nowrap; }
+    .now-candidates button[data-picked="true"] { background: #95512e; color: #fffdf6; border-color: #95512e; }
+    .now-candidates li[data-score] .facts { color: #554f43; }
+    #now-identify { margin-top: 10px; }
     [data-state="playing"] #now-title::before { content: "▶ "; color: #95512e; }
     [data-state="paused"] #now-title::before { content: "❙❙ "; color: #8a8070; }
     @media (max-width: 520px) { .now-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -79,16 +101,27 @@
   </header>
   <section class="controls" aria-label="伴奏与独奏设置">
     <div class="row">
-      <label>伴奏<select id="backing"><option value="builtIn">内置 12 小节 Blues</option><option value="external">跟着外部播放器</option><option value="file">本地音频文件</option></select></label>
+      <label>伴奏<select id="backing"><option value="silent">无声 · 只走节拍</option><option value="builtIn">内置 12 小节 Blues</option><option value="external">跟着外部播放器</option><option value="file">本地音频文件</option></select></label>
       <label>独奏主音<select id="key"></select></label>
       <label>乐句<select id="style"><option value="blues">布鲁斯</option><option value="rock">摇滚</option><option value="major">大调五声音阶</option></select></label>
-      <label>独奏速度 BPM<input id="bpm" type="number" min="45" max="210" value="96"></label>
+      <div class="mode-switch" role="group" aria-label="键盘模式">
+        <span class="mode-switch-label">键盘模式</span>
+        <div class="mode-switch-track">
+          <input type="radio" name="key-mode" id="key-mode-performance" value="performance"><label for="key-mode-performance">演奏（实验）</label>
+          <input type="radio" name="key-mode" id="key-mode-lick" value="lick"><label for="key-mode-lick">乐句</label>
+          <input type="radio" name="key-mode" id="key-mode-melody" value="melody" checked><label for="key-mode-melody">旋律</label>
+        </div>
+      </div>
+      <label>琴型与拾音<select id="guitar-model"></select></label>
     </div>
     <div class="row">
+      <label>独奏速度 BPM<input id="bpm" type="number" min="45" max="210" value="96"></label>
       <button id="start" type="button">开始试听</button>
       <button id="tap" type="button">跟拍点按</button>
     </div>
     <p class="hint" id="backing-hint"></p>
+    <p class="hint" id="guitar-hint">换琴会同步换拾音：Strat 走琴颈，Silver Sky 走琴桥，Tele 走琴桥干声。</p>
+    <p class="hint" id="key-hint">旋律模式：每按一次就弹下一个音，打字快慢影响下一条乐句。</p>
   </section>
   <section class="now" id="now-card" data-state="idle" aria-labelledby="now-heading">
     <h2 id="now-heading">正在播放 · 曲库直读</h2>
@@ -111,6 +144,11 @@
       <button id="now-watch" type="button">跟随播放器</button>
       <span id="now-confidence" class="badge" hidden></span>
       <span id="now-status" class="hint" role="status"></span>
+    </div>
+    <div class="now-candidates" id="now-candidates" hidden aria-live="polite">
+      <h3 id="now-candidates-heading">曲库候选 · 时长与当前播放不一致，请选正确版本</h3>
+      <ul id="now-candidate-list"></ul>
+      <button id="now-identify" type="button" hidden>采样识别版本</button>
     </div>
   </section>
   <section class="track" aria-labelledby="track-heading">
@@ -144,6 +182,7 @@
       <button id="play-note" type="button">弹一下</button>
       <details id="performance-details">
         <summary>演奏详情</summary>
+        <p id="performance-anchor">锚点：等待按键</p>
         <p id="performance-last">等待按键</p>
         <p id="performance-history"></p>
         <button id="performance-clear" type="button">清除记录</button>
@@ -170,12 +209,16 @@
 </main>
 <script src="spec.js"></script>
 <script src="renderer.js"></script>
-<script src="guitar.js?v=amp-1"></script>
-<script src="solo-phrases.js?v=1"></script>
-<script src="solo-engine.js?v=2"></script>
-<script src="solo-tone.js?v=3"></script>
-<script src="solo-lab.js?v=amp-1"></script>
-<script src="solo-track.js?v=4"></script>
-<script src="solo-now.js?v=1"></script>
+<script src="guitar.js?v=model-1"></script>
+<script src="solo-keys.js?v=2"></script>
+<script src="solo-phrases.js?v=2"></script>
+<script src="solo-engine.js?v=4"></script>
+<script src="solo-tone.js?v=10"></script>
+<script src="solo-lab.js?v=model-5"></script>
+<script src="solo-chroma.js?v=1"></script>
+<script src="solo-capture.js?v=1"></script>
+<script src="solo-identify.js?v=1"></script>
+<script src="solo-track.js?v=6"></script>
+<script src="solo-now.js?v=6"></script>
 </body>
 </html>

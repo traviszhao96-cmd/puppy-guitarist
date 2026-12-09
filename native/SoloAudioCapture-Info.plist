@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.puppyguitarist.SoloAudioCapture</string>
+  <key>CFBundleName</key><string>Puppy Guitarist Audio Capture</string>
+  <key>CFBundleDisplayName</key><string>Puppy Guitarist Audio Capture</string>
+  <key>CFBundleExecutable</key><string>SoloAudioCapture</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
+  <key>NSAudioCaptureUsageDescription</key><string>采样网易云音乐当前播放的音频，在本机估算调性和速度。</string>
+</dict>
+</plist>

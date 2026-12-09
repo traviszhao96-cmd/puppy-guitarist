@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Puppy Guitarist · 音色基准测试</title>
+<main>
+  <h1>音色基准测试</h1>
+  <button id="run" type="button">运行采样与六种音色测试</button>
+  <button id="run-nam" type="button">验证 NAM 与箱体 IR</button>
+  <pre id="results" role="status"></pre>
+</main>
+<script src="../solo-phrases.js"></script>
+<script src="../solo-engine.js"></script>
+<script src="../solo-tone.js?v=3"></script>
+<script>
+  'use strict';
+
+  const {ToneEngine, compareLick, presets, prepareBank, settings} = window.PuppyTone;
+  const result = document.getElementById('results');
+  const button = document.getElementById('run');
+  const namButton = document.getElementById('run-nam');
+  const sampleRate = 48000;
+  const start = .05;
+  const db = value => (20 * Math.log10(value)).toFixed(1);
+
+  async function render(preset, events, duration, setupAmp) {
+    const context = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
+    const setupTime = performance.now();
+    const amp = setupAmp ? await setupAmp(context) : null;
+    const initialization = performance.now() - setupTime;
+    const engine = new ToneEngine(context, context.destination, bank);
+    engine.select(preset, settings(preset), amp);
+    const scheduleStart = performance.now();
+    const dispatch = events.map(({event, time}) => {
+      const before = performance.now();
+      engine.play(event, time);
+      return performance.now() - before;
+    }).sort((a, b) => a - b);
+    const elapsed = performance.now() - scheduleStart;
+    const before = performance.now();
+    const buffer = await context.startRendering();
+    const rendered = performance.now() - before;
+    const channel = buffer.getChannelData(0);
+    let energy = 0;
+    let peak = 0;
+    let onset = null;
+    for (let index = Math.round(start * sampleRate); index < channel.length; index++) {
+      const level = Math.abs(channel[index]);
+      if (onset === null && level > .003) onset = (index / sampleRate - start) * 1000;
+      energy += level * level;
+      peak = Math.max(peak, level);
+    }
+    const rms = Math.sqrt(energy / channel.length);
+    if (!Number.isFinite(rms) || onset === null || peak > .85) throw new Error(`${preset.name}: invalid output`);
+    return {channel, rms, peak, onset, rendered, elapsed, initialization, p95: dispatch[Math.ceil(dispatch.length * .95) - 1]};
+  }
+
+  let bank;
+  function comparisonEvents() {
+    return compareLick.map((pitch, index) => ({time: start + index * .16, event: {pitch, take: index + 1,
+      velocity: [.87, .68, .74, .66, .83, .87, .74, .66, .74, .82][index],
+      articulation: index === 5 ? 'bend' : index === compareLick.length - 1 ? 'vibrato' : 'pick'}}));
+  }
+
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    result.textContent = '正在读取采样…';
+    try {
+      const before = performance.now();
+      bank = await prepareBank();
+      if (!bank) throw new Error('无法读取真实干声');
+      const bytes = bank.zones.flatMap(zone => [zone.picked, zone.soft, zone.alternate]).filter(Boolean)
+        .reduce((sum, sample) => sum + sample.numberOfChannels * sample.length * 4, 0);
+      result.textContent = `基准干声请求与解码 ${(performance.now() - before).toFixed(0)} ms；PCM ${(bytes / 1048576).toFixed(2)} MiB\n`;
+      const {createAmp} = await import('../assets/amp/capture.js?v=2');
+      const lick = comparisonEvents();
+      const waveforms = [];
+      for (const preset of presets) {
+        bank = await prepareBank(preset.instrument);
+        if (!bank) throw new Error(`${preset.name}: instrument samples failed`);
+        const stats = await render(preset, lick, 3.5, context => createAmp(context, preset.capture));
+        const fallback = await render(preset, lick, 3.5);
+        if (fallback.channel.every((sample, index) => sample === stats.channel[index])) throw new Error(`${preset.name}: NAM and DSP outputs match`);
+        if (waveforms.some(existing => existing.every((sample, index) => sample === stats.channel[index]))) throw new Error('两种音色输出相同');
+        waveforms.push(stats.channel);
+        result.textContent += `${preset.name} · RMS ${db(stats.rms)} dBFS · peak ${db(stats.peak)} dBFS · 首音波形 ${stats.onset.toFixed(1)} ms · 离线渲染 ${stats.rendered.toFixed(1)} ms\n`;
+      }
+      const solo = new window.PuppySolo.SoloEngine(window.PuppyLicks);
+      const context = {sessionId: 1, tonic: 9, style: 'blues'};
+      const rapid = Array.from({length: 240}, (_, index) => ({time: start + index * .05, event: solo.trigger(index * 50, context)}));
+      bank = await prepareBank(presets[0].instrument);
+      const stats = await render(presets[0], rapid, 13.5, context => createAmp(context, presets[0].capture));
+      result.textContent += `20 键/秒 · 240 音 · 调度 P95 ${stats.p95.toFixed(2)} ms · 调度总耗时 ${stats.elapsed.toFixed(1)} ms · 离线渲染 ${stats.rendered.toFixed(1)} ms · 峰值 ${db(stats.peak)} dBFS\n完成。此页测量离线图与 JS 调度，音频硬件延迟和实时掉帧需单独测量。`;
+    } catch (error) {
+      result.textContent += `\n测试失败 · ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  namButton.addEventListener('click', async () => {
+    namButton.disabled = true;
+    result.textContent = '正在加载测试模型…';
+    try {
+      bank = await prepareBank();
+      if (!bank) throw new Error('无法读取真实干声');
+      const {createAmp} = await import('../assets/amp/capture.js?v=2');
+      const lick = comparisonEvents();
+      const preset = presets[3];
+      const stats = await render(preset, lick, 3.5, context => createAmp(context, 'clean', {ir: context.createBuffer(1, 256, sampleRate)}));
+      if (stats.rms < .004) throw new Error('NAM 未输出有效信号或没有跳过静音 IR');
+      const response = await render(preset, lick, 3.5, context => {
+        const ir = context.createBuffer(1, 512, sampleRate);
+        const channel = ir.getChannelData(0);
+        channel[72] = .8;
+        channel[134] = -.32;
+        channel[211] = .14;
+        return {node: context.createGain(), captureType: 'amp', ir};
+      });
+      if (response.onset < 3.5) throw new Error('插入 IR 后没有测到预期的延迟响应');
+      result.textContent = `RiffSmith Clean · NAM WASM + AudioWorklet · ${sampleRate} Hz\n模型就绪 ${stats.initialization.toFixed(0)} ms · 离线渲染 ${stats.rendered.toFixed(1)} ms · RMS ${db(stats.rms)} dBFS · 首音波形 ${stats.onset.toFixed(1)} ms\nAmp+Cab 自动跳过测试静音 IR。独立 IR 测试使用增益节点和合成响应，首音波形 ${response.onset.toFixed(1)} ms。\nNAM 验证完成。`;
+    } catch (error) {
+      result.textContent = `NAM 验证失败 · ${error.message}`;
+    } finally {
+      namButton.disabled = false;
+    }
+  });
+</script>
+</html>
