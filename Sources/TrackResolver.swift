@@ -15,8 +15,6 @@ final class TrackResolver {
     private static let userAgent = "GuitarPuppy/0.4 (track-key)"
     private static let timeout: TimeInterval = 6.0
     private static let countries = ["tw", "hk", "jp", "us"]
-    private static let baseHz: [Double] = [16.35, 17.31, 18.35, 19.45, 20.60, 21.83, 23.12, 24.50, 25.96, 27.50, 29.13, 30.87]
-    private static let octaves: [Double] = [2.0, 4.0, 8.0, 16.0]
 
     /// A resolved key: tonic 0-11 plus "major"/"minor".
     struct ResolvedKey {
@@ -51,8 +49,10 @@ final class TrackResolver {
         inflight = key
         lock.unlock()
 
-        resolveNow(key: key, title: title, artist: artist, duration: duration) { [weak self] result in
-            guard let self else { return }
+        // Strongly capture self for the duration of the request; otherwise a
+        // resolver that isn't retained by its caller would free itself before
+        // the callback and silently swallow the result.
+        resolveNow(key: key, title: title, artist: artist, duration: duration) { result in
             self.lock.lock()
             if let result { self.cache[key] = result }
             self.inflight = nil
@@ -68,50 +68,75 @@ final class TrackResolver {
 
     private func resolveNow(key: String, title: String, artist: String, duration: Int?,
                             completion: @escaping (ResolvedKey?) -> Void) {
-        let queue = DispatchQueue.global(qos: .userInitiated)
-        let group = DispatchGroup()
-        let candidatesLock = NSLock()
-        var candidates: [Candidate] = []
+        // Do NOT capture `self` weakly here: the caller used to create a local
+        // TrackResolver that was released before this block ran, which made
+        // `guard let self` short-circuit the entire resolution chain. Every
+        // helper below is static, so no instance is needed on this queue.
+        DispatchQueue.global(qos: .userInitiated).async {
+            var candidates = Self.searchAll(term: "\(title) \(artist)")
+            Self.log("search=\"\(title) \(artist)\" candidates=\(candidates.count)")
+            var scored = Self.score(title: title, artist: artist, duration: duration, candidates: candidates)
+            if scored.isEmpty, !artist.isEmpty {
+                // Playbar badges ("VIP", ...) or a mismatched artist can poison
+                // the full query; retry with the title alone.
+                let extra = Self.searchAll(term: title)
+                Self.log("title-only fallback candidates=\(extra.count)")
+                candidates.append(contentsOf: extra)
+                scored = Self.score(title: title, artist: artist, duration: duration, candidates: candidates)
+            }
+            Self.log("scored=\(scored.count) top=\(scored.first.map { "\($0.title)/\($0.artist)" } ?? "-")")
+            guard let best = scored.first, let preview = best.preview, let url = URL(string: preview) else {
+                Self.log("FAIL: no usable preview for \(title)")
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            Self.log("preview host=\(url.host ?? "-") best=\(best.title)/\(best.artist)")
+            var request = URLRequest(url: url, timeoutInterval: Self.timeout)
+            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                Self.log("download bytes=\(data?.count ?? -1) http=\((response as? HTTPURLResponse)?.statusCode ?? -1)")
+                var result: ResolvedKey?
+                if let data, let wav = Self.decodePreview(data) {
+                    Self.log("decoded \(wav.samples.count) frames @ \(Int(wav.sampleRate))Hz")
+                    if let (tonic, mode) = Self.keyFromSamples(wav.samples, sampleRate: wav.sampleRate) {
+                        result = ResolvedKey(tonic: tonic, mode: mode)
+                    }
+                }
+                Self.log("FINAL \(result.map { "tonic=\($0.tonic) mode=\($0.mode)" } ?? "nil") for \(title)")
+                DispatchQueue.main.async { completion(result) }
+            }.resume()
+        }
+    }
 
-        for country in Self.countries {
+    /// Fans out the catalogue queries in parallel and waits for all of them.
+    private static func searchAll(term: String) -> [Candidate] {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        var candidates: [Candidate] = []
+        for country in countries {
             group.enter()
             queue.async {
                 defer { group.leave() }
-                let rows = Self.itunesSearch(term: "\(title) \(artist)", country: country)
-                candidatesLock.lock()
-                candidates.append(contentsOf: rows)
-                candidatesLock.unlock()
+                let rows = itunesSearch(term: term, country: country)
+                lock.lock(); candidates.append(contentsOf: rows); lock.unlock()
             }
         }
         group.enter()
         queue.async {
             defer { group.leave() }
-            let rows = Self.deezerSearch(term: "\(title) \(artist)")
-            candidatesLock.lock()
-            candidates.append(contentsOf: rows)
-            candidatesLock.unlock()
+            let rows = deezerSearch(term: term)
+            lock.lock(); candidates.append(contentsOf: rows); lock.unlock()
         }
+        group.wait()
+        return candidates
+    }
 
-        group.notify(queue: queue) { [weak self] in
-            guard let self else { return }
-            let scored = Self.score(title: title, artist: artist, duration: duration, candidates: candidates)
-            guard let best = scored.first, let preview = best.preview, let url = URL(string: preview) else {
-                completion(nil)
-                return
-            }
-            var request = URLRequest(url: url, timeoutInterval: Self.timeout)
-            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-            URLSession.shared.dataTask(with: request) { data, _, _ in
-                var result: ResolvedKey?
-                if let data {
-                    if let wav = Self.decodePreview(data),
-                       let (tonic, mode) = Self.keyFromSamples(wav.samples, sampleRate: wav.sampleRate) {
-                        result = ResolvedKey(tonic: tonic, mode: mode)
-                    }
-                }
-                DispatchQueue.main.async { completion(result) }
-            }.resume()
-        }
+    /// Writes the last resolution step to defaults so the chain can be
+    /// inspected on a real machine without attaching a debugger.
+    private static func log(_ message: String) {
+        NSLog("[GuitarPuppy][Resolve] \(message)")
+        UserDefaults.standard.set(message, forKey: "PuppyGuitarist.Follow.ResolveLog")
     }
 
     // MARK: - Catalog search
@@ -200,18 +225,25 @@ final class TrackResolver {
         return String(String.UnicodeScalarView(kept))
     }
 
-    /// LCS-based similarity, robust to reordered words in Chinese titles.
+    /// LCS-based similarity, robust to reordered words and to Simplified /
+    /// Traditional variants (e.g. 周杰伦 vs 周杰倫). The non-matching branch
+    /// must carry forward the best sub-result — without it a single differing
+    /// final character zeroed the whole score and dropped every Chinese song.
     private static func similarity(_ a: [Character], _ b: [Character]) -> Double {
         guard !a.isEmpty, !b.isEmpty else { return 0 }
-        var previous = [Double](repeating: 0, count: b.count + 1)
+        var previous = [Int](repeating: 0, count: b.count + 1)
         for i in 1...a.count {
-            var current = [Double](repeating: 0, count: b.count + 1)
-            for j in 1...b.count where a[i - 1] == b[j - 1] {
-                current[j] = previous[j - 1] + 1
+            var current = [Int](repeating: 0, count: b.count + 1)
+            for j in 1...b.count {
+                if a[i - 1] == b[j - 1] {
+                    current[j] = previous[j - 1] + 1
+                } else {
+                    current[j] = max(previous[j], current[j - 1])
+                }
             }
             previous = current
         }
-        return 2 * previous[b.count] / Double(a.count + b.count)
+        return 2 * Double(previous[b.count]) / Double(a.count + b.count)
     }
 
     private static func score(title: String, artist: String, duration: Int?, candidates: [Candidate]) -> [Candidate] {
@@ -244,46 +276,62 @@ final class TrackResolver {
         let sampleRate: Double
     }
 
-    /// Decodes MP3 preview bytes to mono Float samples. AVAudioFile reads MP3
-    /// directly; the processing format is converted to standard PCM.
+    /// Decodes preview bytes to mono Float samples. iTunes serves AAC in an
+    /// M4A container ("ftyp"), Deezer serves MP3. AVAudioFile chooses its
+    /// parser from the FILE EXTENSION, not the bytes — writing an M4A to a
+    /// .mp3 path made ExtAudioFileOpenURL fail and every resolve returned nil.
     private static func decodePreview(_ data: Data) -> Decoded? {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("guitarpuppy-\(UUID().uuidString).mp3")
-        do {
-            try data.write(to: url)
-            defer { try? FileManager.default.removeItem(at: url) }
-            let file = try AVAudioFile(forReading: url)
-            let format = file.processingFormat
-            let channelCount = Int(format.channelCount)
-            guard channelCount >= 1 else { return nil }
-            let frameCapacity = AVAudioFrameCount(max(file.length, 1024))
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCapacity) else {
-                return nil
+        let head = [UInt8](data.prefix(12))
+        let isM4A = head.count >= 8 && head[4] == 0x66 && head[5] == 0x74
+            && head[6] == 0x79 && head[7] == 0x70 // "ftyp"
+        let primary = isM4A ? "m4a" : "mp3"
+        for ext in [primary, primary == "m4a" ? "mp3" : "m4a"] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("guitarpuppy-\(UUID().uuidString).\(ext)")
+            do {
+                try data.write(to: url)
+                defer { try? FileManager.default.removeItem(at: url) }
+                let file = try AVAudioFile(forReading: url)
+                let format = file.processingFormat
+                let channelCount = Int(format.channelCount)
+                guard channelCount >= 1 else { return nil }
+                let frameCapacity = AVAudioFrameCount(max(file.length, 1024))
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCapacity) else {
+                    return nil
+                }
+                try file.read(into: buffer)
+                guard let channels = buffer.floatChannelData else { return nil }
+                let frames = Int(buffer.frameLength)
+                guard frames > 4410 else { return nil }
+                // Mix down to mono.
+                var mono = [Float](repeating: 0, count: frames)
+                for c in 0..<channelCount {
+                    let ch = channels[c]
+                    for i in 0..<frames { mono[i] += ch[i] / Float(channelCount) }
+                }
+                mono = Array(mono.prefix(44100 * 40))
+                guard mono.count > 4410 else { return nil }
+                return Decoded(samples: mono, sampleRate: format.sampleRate)
+            } catch {
+                continue
             }
-            try file.read(into: buffer)
-            guard let channels = buffer.floatChannelData else { return nil }
-            let frames = Int(buffer.frameLength)
-            guard frames > 4410 else { return nil }
-            // Mix down to mono.
-            var mono = [Float](repeating: 0, count: frames)
-            for c in 0..<channelCount {
-                let ch = channels[c]
-                for i in 0..<frames { mono[i] += ch[i] / Float(channelCount) }
-            }
-            mono = Array(mono.prefix(44100 * 40))
-            guard mono.count > 4410 else { return nil }
-            return Decoded(samples: mono, sampleRate: format.sampleRate)
-        } catch {
-            return nil
         }
+        return nil
     }
 
     // MARK: - Key estimation
 
     /// 24-template chroma autocorrelation on decoded samples.
+    ///
+    /// Goertzel runs at the EXACT semitone frequency (omega = 2*pi*f/sr), not
+    /// at a rounded FFT bin. With the old 1024-sample window the bin spacing
+    /// was 43 Hz while adjacent low-register semitones differ by only ~15 Hz,
+    /// so C/C#/D all collapsed into one bin and every song resolved to C minor.
+    /// A 4096-sample window (≈10.8 Hz resolution) plus exact frequencies keeps
+    /// the pitch classes separate.
     static func keyFromSamples(_ samples: [Float], sampleRate: Double) -> (Int, String)? {
-        let windowSize = 1024
-        let hop = 256
+        let windowSize = 4096
+        let hop = 1024
         guard samples.count >= windowSize * 4 else { return nil }
 
         // Hamming window.
@@ -293,20 +341,16 @@ final class TrackResolver {
         }
 
         var profile = [Double](repeating: 0, count: 12)
-        // 27 chromatic frequencies C4..C6 (88.5-1244Hz), each mapped to its
-        // pitch-class bin. Direct frequencies avoid the integer-octave aliasing
-        // that smears energy across unrelated bins.
-        let frequencies: [(bin: Int, hz: Double)] = (0...27).compactMap { idx in
-            guard idx < 27 else { return nil }
-            let hz = 261.63 * pow(2, Double(idx) / 12.0)
-            return (bin: idx % 12, hz: hz)
+        // 27 chromatic frequencies C4..C6 (261.63-1046.5 Hz). Frequencies in
+        // this register resolve cleanly at 4096 samples and still carry the
+        // fundamental / lower harmonics of most pop material.
+        let frequencies: [(bin: Int, hz: Double)] = (0..<27).map { idx in
+            (bin: idx % 12, hz: 261.63 * pow(2, Double(idx) / 12.0))
         }
         var start = 0
         while start + windowSize <= samples.count {
             for (bin, hz) in frequencies {
-                let k = Int((Double(windowSize) * hz / sampleRate).rounded())
-                guard (1...windowSize / 2).contains(k) else { continue }
-                let omega = 2 * Double.pi * Double(k) / Double(windowSize)
+                let omega = 2 * Double.pi * hz / sampleRate
                 let coeff = 2 * cos(omega)
                 var s1 = 0.0, s2 = 0.0
                 for i in 0..<windowSize {
@@ -314,7 +358,7 @@ final class TrackResolver {
                     s2 = s1
                     s1 = s0
                 }
-                let magnitude = (s1 * s1 + s2 * s2 - coeff * s1 * s2).squareRoot()
+                let magnitude = (s1 * s1 + s2 * s2 - coeff * s1 * s2).squareRoot() / Double(windowSize)
                 profile[bin] += magnitude
             }
             start += hop

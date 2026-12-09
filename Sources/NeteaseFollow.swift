@@ -150,6 +150,19 @@ final class NeteaseFollow {
         return nil
     }
 
+    /// Playbar badges ("VIP", "试听", "SQ" …) sit next to the song title and
+    /// used to be mistaken for the title itself, producing unresolvable
+    /// identities like "VIP · Queen".
+    private static let badgeWords: Set<String> = [
+        "vip", "svip", "试听", "hq", "sq", "无损", "杜比", "hi-res", "hires",
+        "独家", "会员", "臻品", "母带", "全景声", "数字专辑", "mv", "原唱", "伴奏",
+    ]
+    private static func isBadge(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count <= 8 else { return false }
+        return badgeWords.contains(t)
+    }
+
     /// Depth-first walk in document order — matches the visual order of the
     /// playbar: title, separator, artist link, elapsed, total.
     private static func parsePlaybar(_ bar: AXUIElement) -> Track? {
@@ -167,7 +180,7 @@ final class NeteaseFollow {
             case "AXStaticText":
                 if let value = axString(el, "AXValue")?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
-                   (1...199).contains(value.count), value != "-" {
+                   (1...199).contains(value.count), value != "-", !isBadge(value) {
                     texts.append(value)
                 }
             case "AXLink":

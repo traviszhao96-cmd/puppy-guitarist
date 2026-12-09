@@ -11,6 +11,10 @@ final class GuitarSolo: NSObject {
     private static let followKey = "PuppyGuitarist.Solo.FollowNetease"
     private static let chordKey = "PuppyGuitarist.Solo.Chords"
     private static let modeKey = "PuppyGuitarist.Solo.Mode"
+    /// Key resolved from the currently playing song. Kept separate from the
+    /// user's manual tonic so turning follow off restores their own choice.
+    private static let followTonicKey = "PuppyGuitarist.Follow.Tonic"
+    private static let followModeKey = "PuppyGuitarist.Follow.Mode"
     private static let notes = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
 
     private enum Style: String, CaseIterable {
@@ -30,13 +34,35 @@ final class GuitarSolo: NSObject {
     private var melody: GuitarSoloMelody?
     private var sound: GuitarSoloSound?
     private var idle: Timer?
+    /// Retained for the lifetime of the app: a local resolver used to be freed
+    /// before its async search finished, so the key never reached the solo.
+    private let resolver = TrackResolver()
     private var enabled: Bool { defaults.bool(forKey: Self.enabledKey) }
     var isActive: Bool { enabled && BeagleGuitar.enabled }
 
-    private var tonic: Int {
+    /// The user's own choice (what the Tonic menu sets).
+    private var manualTonic: Int {
         let value = defaults.object(forKey: Self.tonicKey) as? Int ?? 9
         return Self.notes.indices.contains(value) ? value : 9
     }
+
+    /// The tonic actually used for playing: the detected song key while
+    /// following, otherwise the manual choice.
+    private var effectiveTonic: Int {
+        guard followEnabled,
+              let value = defaults.object(forKey: Self.followTonicKey) as? Int,
+              Self.notes.indices.contains(value) else { return manualTonic }
+        return value
+    }
+
+    private var effectiveMode: String {
+        guard followEnabled, let mode = defaults.string(forKey: Self.followModeKey) else {
+            return defaults.string(forKey: Self.modeKey) ?? "major"
+        }
+        return mode
+    }
+
+    private var tonic: Int { manualTonic }
 
     var followEnabled: Bool { defaults.bool(forKey: Self.followKey) }
 
@@ -71,12 +97,16 @@ final class GuitarSolo: NSObject {
     private static let toastTrack = L("🎵 正在播放", "🎵 Now playing", "🎵 Играет")
     private static let toastResolved = L("🎸 调式已锁定", "🎸 Key locked", "🎸 Лад определён")
     private static let toastResolving = L("🔍 识别中", "🔍 Detecting", "🔍 Определение")
+    private static let toastKeySwitched = L("· 主音已切换", "· tonic switched", "· тоника сменена")
+    private static let toastKeyFailed = L("⚠️ 未能识别调式 · 沿用主音", "⚠️ Key unknown · keeping tonic", "⚠️ Лад не найден · оставляю тонику")
 
     /// Last track identity we announced, so a re-resolve of the same song
     /// doesn't re-announce.
     private var lastAnnouncedSignature = ""
     /// Whether we already showed the "resolving" pill for the current track.
     private var resolvingShown = false
+    /// Whether the "key unknown" warning was already shown for this song.
+    private var resolveFailedShown = false
     private let resolveModes = [L("大调", "Major", "Мажор"), L("小调", "Minor", "Минор")]
 
     private var style: Style { Style(rawValue: defaults.string(forKey: Self.styleKey) ?? "") ?? .blues }
@@ -141,6 +171,7 @@ final class GuitarSolo: NSObject {
         guard let track, !track.title.isEmpty else {
             lastAnnouncedSignature = ""
             resolvingShown = false
+            resolveFailedShown = false
             return
         }
         let signature = "\(track.title)|\(track.artist)"
@@ -148,20 +179,31 @@ final class GuitarSolo: NSObject {
         if signature != lastAnnouncedSignature {
             lastAnnouncedSignature = signature
             resolvingShown = false
+            resolveFailedShown = false
         }
         if !resolvingShown {
             resolvingShown = true
             announce("\(Self.toastTrack) \(track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)")")
         }
-        // Resolve the key off the main thread; the resolver caches results.
-        let resolver = TrackResolver()
-        resolver.resolveTonic(title: track.title, artist: track.artist, duration: track.duration) { [weak self] result in
+        // The resolver is a retained property: its async catalogue search must
+        // outlive this method call. Write to the FOLLOW keys, not the manual
+        // tonic, so switching follow off restores the user's own choice.
+        resolver.resolveTonic(title: track.title, artist: track.artist, duration: track.duration) { [weak self, track] result in
             guard let self else { return }
-            guard let resolved = result else { return }
-            self.defaults.set(resolved.tonic, forKey: Self.tonicKey)
-            self.defaults.set(resolved.mode, forKey: Self.modeKey)
-            let modeTitle = resolved.mode == "minor" ? self.resolveModes[1] : self.resolveModes[0]
-            self.announce("\(Self.toastResolved) \(Self.notes[resolved.tonic]) \(modeTitle)")
+            guard self.lastAnnouncedSignature == "\(track.title)|\(track.artist)" else { return }
+            if let resolved = result {
+                self.defaults.set(resolved.tonic, forKey: Self.followTonicKey)
+                self.defaults.set(resolved.mode, forKey: Self.followModeKey)
+                self.defaults.set(resolved.mode, forKey: Self.modeKey)
+                self.defaults.set("\(Self.notes[resolved.tonic]) \(resolved.mode)", forKey: "PuppyGuitarist.Follow.LastKey")
+                let modeTitle = resolved.mode == "minor" ? self.resolveModes[1] : self.resolveModes[0]
+                self.announce("\(Self.toastResolved) \(Self.notes[resolved.tonic]) \(modeTitle) \(Self.toastKeySwitched)")
+            } else {
+                self.defaults.set("failed: \(track.title) · \(track.artist)", forKey: "PuppyGuitarist.Follow.LastKey")
+                guard !self.resolveFailedShown else { return }
+                self.resolveFailedShown = true
+                self.announce("\(Self.toastKeyFailed) \(Self.notes[self.effectiveTonic])")
+            }
         }
     }
 
@@ -224,7 +266,9 @@ final class GuitarSolo: NSObject {
         if !followEnabled { return Self.followOffHint }
         guard AXIsProcessTrusted() else { return Self.grantLapsed }
         if let track = currentTrack {
-            return Self.following + (track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)")
+            let modeTitle = effectiveMode == "minor" ? resolveModes[1] : resolveModes[0]
+            let identity = track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
+            return Self.following + identity + " · \(Self.notes[effectiveTonic]) \(modeTitle)"
         }
         switch NeteaseFollow.lastStatus {
         case .ok:
@@ -272,7 +316,7 @@ final class GuitarSolo: NSObject {
         if simultaneous {
             played = playChord(count: min(pressedKeys.count, 4))
         } else {
-            guard let note = melody?.next(at: now, tonic: tonic,
+            guard let note = melody?.next(at: now, tonic: effectiveTonic,
                                           style: style.rawValue,
                                           accent: key == .enter),
                   sound?.play(note, pickup: pickup, amp: amp,
@@ -303,14 +347,14 @@ final class GuitarSolo: NSObject {
     /// major pentatonic follows the detected major/minor mode. 2 keys give a
     /// triad, 3+ keys add the 7th. Root sits at C3+B (MIDI 48 + tonic).
     private func chordNotes(count: Int) -> [GuitarSoloNote] {
-        let minor = defaults.string(forKey: Self.modeKey) == "minor"
+        let minor = effectiveMode == "minor"
         let intervals: [Int]
         switch style {
         case .major: intervals = minor ? [0, 3, 7, 10] : [0, 4, 7, 11]
         case .blues, .rock: intervals = [0, 4, 7, 10]
         }
         let voiceCount = min(max(count + 1, 3), 4)
-        let root = 48 + tonic
+        let root = 48 + effectiveTonic
         return (0..<voiceCount).map { index in
             GuitarSoloNote(pitch: root + intervals[index],
                            fromPitch: nil,
@@ -333,11 +377,23 @@ final class GuitarSolo: NSObject {
         menu.addItem(option(L("启用旋律", "Enable Melody", "Включить мелодию"), #selector(toggle), selected: enabled))
         menu.addItem(.separator())
 
+        let liveTonic = effectiveTonic
         let keyMenu = NSMenu()
         for (index, name) in Self.notes.enumerated() {
-            keyMenu.addItem(option(name, #selector(changeTonic(_:)), index, selected: tonic == index))
+            keyMenu.addItem(option(name, #selector(changeTonic(_:)), index, selected: liveTonic == index))
         }
-        menu.addItem(submenu(L("主音", "Tonic", "Тоника"), keyMenu))
+        menu.addItem(submenu(followEnabled
+            ? L("主音（跟随中）", "Tonic (following)", "Тоника (слежение)")
+            : L("主音", "Tonic", "Тоника"), keyMenu))
+        // Make the tonic that is actually driving the solo visible — otherwise
+        // a stuck "A" looks like the feature never worked.
+        let modeTitle = effectiveMode == "minor" ? resolveModes[1] : resolveModes[0]
+        let keyRow = NSMenuItem(title: (followEnabled
+            ? L("🎵 当前生效：", "🎵 In use: ", "🎵 Активно: ")
+            : L("🎵 手动主音：", "🎵 Manual tonic: ", "🎵 Вручную: "))
+            + "\(Self.notes[liveTonic]) \(modeTitle)", action: nil, keyEquivalent: "")
+        keyRow.isEnabled = false
+        menu.addItem(keyRow)
 
         let styles = NSMenu()
         for item in Style.allCases {
@@ -407,7 +463,11 @@ final class GuitarSolo: NSObject {
     }
 
     @objc private func changeTonic(_ item: NSMenuItem) {
-        if let value = item.representedObject as? Int { defaults.set(value, forKey: Self.tonicKey) }
+        guard let value = item.representedObject as? Int else { return }
+        defaults.set(value, forKey: Self.tonicKey)
+        // While following, a manual pick overrides the detected key until the
+        // next song resolves (and stays as the fallback when follow is off).
+        if followEnabled { defaults.set(value, forKey: Self.followTonicKey) }
     }
 
     @objc private func changeStyle(_ item: NSMenuItem) {
