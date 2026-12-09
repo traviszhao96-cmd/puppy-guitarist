@@ -154,7 +154,11 @@ final class GuitarSolo: NSObject {
         let trusted = AXIsProcessTrusted()
         NSLog("[GuitarPuppy][Follow] restore: enabled=\(followEnabled) trusted=\(trusted)")
         UserDefaults.standard.set("enabled=\(followEnabled) trusted=\(trusted)", forKey: "PuppyGuitarist.Follow.Launch")
-        guard followEnabled, trusted else { return }
+        guard followEnabled else { return }
+        // Start the poll unconditionally. readTrack() re-checks trust on every
+        // tick; querying TCC in the first milliseconds after launch can
+        // transiently report false even when the grant is present, and bailing
+        // out here used to leave following dead for the whole session.
         startFollowing()
     }
 
