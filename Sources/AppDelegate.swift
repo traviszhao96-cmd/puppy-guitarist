@@ -93,6 +93,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         overlayWindow = OverlayWindow()
         overlayWindow.orderFrontRegardless()
+
+        // Wire the toast channel early so a resumed NetEase follow can
+        // announce the detected track even before the menu is opened once.
+        if GuitarSolo.shared.showToast == nil {
+            GuitarSolo.shared.showToast = { [weak self] text in
+                self?.showToast(text: text)
+            }
+        }
+        GuitarSolo.shared.restoreFollowing()
+
         let outsideClickMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] _ in
             self?.overlayWindow.catView.dismissEditBox()
@@ -140,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         engine.onKeyUp = { key in
             DispatchQueue.main.async {
+                GuitarSolo.shared.release(key: key)
                 if !GuitarSolo.shared.isActive {
                     KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
                 }

@@ -17,6 +17,30 @@ final class NeteaseFollow {
         let isPlaying: Bool
     }
 
+    /// Why the last playbar read failed. Surfaced in the menu / toasts so the
+    /// user can tell "switched off" from "on but nothing detected".
+    enum ReadStatus {
+        case ok, noApp, noWindow, noPlaybar, noTitle, notTrusted
+    }
+    private static var statusLock = NSLock()
+    private static var _lastStatus: ReadStatus = .noApp
+    private static var _lastLogged: ReadStatus?
+    static var lastStatus: ReadStatus {
+        statusLock.lock(); defer { statusLock.unlock() }
+        return _lastStatus
+    }
+    private static func setStatus(_ status: ReadStatus) {
+        statusLock.lock()
+        _lastStatus = status
+        let changed = _lastLogged != status
+        if changed { _lastLogged = status }
+        statusLock.unlock()
+        if changed {
+            NSLog("[GuitarPuppy][Netease] read status: \(status)")
+            UserDefaults.standard.set("\(status)", forKey: "PuppyGuitarist.Follow.LastStatus")
+        }
+    }
+
     private static let playerBundleID = "com.netease.163music"
     private static let pollInterval: TimeInterval = 2.0
 
@@ -29,18 +53,10 @@ final class NeteaseFollow {
     /// nil means playback stopped or the player closed.
     var onTrackChanged: ((Track?) -> Void)?
 
-    /// Resolves a title/artist/duration read off the player UI into a musical
-    /// tonic (0-11) via the bundled track-resolver. Runs off the main thread.
-    var resolveTonic: ((String, String, Int?) -> Int?)?
-
     private init() {}
 
     var isAvailable: Bool {
-        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.playerBundleID).first else {
-            return false
-        }
-        _ = running
-        return true
+        NSRunningApplication.runningApplications(withBundleIdentifier: Self.playerBundleID).first != nil
     }
 
     func start() {
@@ -104,63 +120,117 @@ final class NeteaseFollow {
     /// One Accessibility snapshot of the playbar. nil when the player is not
     /// running, the window is closed, or we lack Accessibility permission.
     private static func readTrack() -> Track? {
+        guard AXIsProcessTrusted() else { setStatus(.notTrusted); return nil }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: playerBundleID).first else {
-            return nil
+            setStatus(.noApp); return nil
         }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 3.0)
 
-        guard let window = firstWindow(of: axApp),
-              let bar = findElement(window, subrole: "AXLandmarkContentInfo", maxDepth: 12) else {
-            return nil
+        // AXWindows is often EMPTY while the player keeps running in the
+        // background (window collapsed / closed). AXMainWindow still points at
+        // the real window in that case — fall back to it.
+        guard let window = firstWindow(of: axApp) else {
+            setStatus(.noWindow); return nil
         }
 
+        // The playbar is an AXLandmarkContentInfo group. There may be several
+        // landmarks on a page, so try each candidate and take the one that
+        // actually looks like a playbar (song text + at least one clock).
+        let landmarks = collectLandmarks(window, maxDepth: 16)
+        guard !landmarks.isEmpty else { setStatus(.noPlaybar); return nil }
+
+        for bar in landmarks {
+            if let track = parsePlaybar(bar) {
+                setStatus(.ok)
+                return track
+            }
+        }
+        setStatus(.noTitle)
+        return nil
+    }
+
+    /// Depth-first walk in document order — matches the visual order of the
+    /// playbar: title, separator, artist link, elapsed, total.
+    private static func parsePlaybar(_ bar: AXUIElement) -> Track? {
         var texts: [String] = []
         var links: [String] = []
-        var seen = Set<String>()
-        var queue: [AXUIElement] = [bar]
-        var guard_ = 0
-        while !queue.isEmpty, guard_ < 400 {
-            guard_ += 1
-            let el = queue.removeFirst()
-            if let role = axString(el, "AXRole") {
-                if role == "AXStaticText" {
-                    if let value = axString(el, "AXValue")?
-                        .trimmingCharacters(in: .whitespacesAndNewlines),
-                       (1...199).contains(value.count),
-                       value != "-", !seen.contains(value) {
-                        texts.append(value)
-                        seen.insert(value)
-                    }
-                } else if role == "AXLink" {
-                    if let title = axString(el, "AXTitle"), !seen.contains(title) {
-                        links.append(title)
-                        seen.insert(title)
-                    }
+        var pauseSeen = false
+        var playSeen = false
+        var visited = 0
+
+        func visit(_ el: AXUIElement, _ depth: Int) {
+            if depth > 12 || visited > 800 { return }
+            visited += 1
+            let role = axString(el, "AXRole") ?? ""
+            switch role {
+            case "AXStaticText":
+                if let value = axString(el, "AXValue")?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   (1...199).contains(value.count), value != "-" {
+                    texts.append(value)
                 }
+            case "AXLink":
+                if let title = axString(el, "AXTitle"), !title.isEmpty, !links.contains(title) {
+                    links.append(title)
+                }
+            case "AXButton", "AXImage":
+                // NetEase names the icon after the action it performs:
+                // "pause" = currently playing, "play" = currently paused.
+                let title = (axString(el, "AXTitle") ?? "").lowercased()
+                if title == "pause" || title == "暂停" { pauseSeen = true }
+                else if title == "play" || title == "播放" { playSeen = true }
+            default:
+                break
             }
-            queue.append(contentsOf: axChildren(el))
+            for child in axChildren(el) { visit(child, depth + 1) }
         }
+        visit(bar, 0)
 
         let clock = try? NSRegularExpression(pattern: #"^\d{1,2}:\d{2}$"#)
-        var times: [String] = []
-        var title: String?
-        for text in texts {
-            if let clock, clock.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
-                times.append(text)
-            } else if title == nil || text.count > title!.count {
-                title = text
-            }
+        func isClock(_ text: String) -> Bool {
+            guard let clock else { return false }
+            return clock.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
         }
-        guard let title else { return nil }
+
+        var clocks: [String] = []
+        var candidates: [String] = []
+        for text in texts {
+            if isClock(text) { clocks.append(text) }
+            else if text != "-" && text != "/" { candidates.append(text) }
+        }
+        // A real playbar always shows at least one clock (elapsed / total).
+        guard !clocks.isEmpty, let title = candidates.first else { return nil }
 
         var duration: Int?
-        if times.count > 1, let seconds = parseClock(times[1]) {
+        if clocks.count > 1, let seconds = parseClock(clocks.last!) {
+            duration = seconds
+        } else if let seconds = parseClock(clocks[0]) {
             duration = seconds
         }
 
-        let playing = findElement(bar, title: "pause", maxDepth: 10) != nil
-        return Track(title: title, artist: links.first ?? "", duration: duration, isPlaying: playing)
+        // The artist is normally an AXLink right after the title. Fall back to
+        // the next text that isn't the title itself.
+        var artist = links.first ?? ""
+        if artist.isEmpty, candidates.count > 1, candidates[1] != title {
+            artist = candidates[1]
+        }
+        return Track(title: title, artist: artist, duration: duration,
+                     isPlaying: pauseSeen || !playSeen)
+    }
+
+    private static func collectLandmarks(_ root: AXUIElement, maxDepth: Int) -> [AXUIElement] {
+        var result: [AXUIElement] = []
+        func walk(_ el: AXUIElement, _ depth: Int) {
+            if depth > maxDepth || result.count > 24 { return }
+            if axString(el, "AXSubrole") == "AXLandmarkContentInfo" {
+                result.append(el)
+                return
+            }
+            for child in axChildren(el) { walk(child, depth + 1) }
+        }
+        walk(root, 0)
+        return result
     }
 
     // MARK: - Accessibility primitives
@@ -187,25 +257,16 @@ final class NeteaseFollow {
 
     private static func firstWindow(of app: AXUIElement) -> AXUIElement? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, "AXWindows" as CFString, &value) == .success,
-              let windows = value as? [AnyObject] else {
-            return nil
+        if AXUIElementCopyAttributeValue(app, "AXWindows" as CFString, &value) == .success,
+           let windows = value as? [AnyObject], let first = windows.first {
+            return first as! AXUIElement
         }
-        return windows.first.map { $0 as! AXUIElement }
-    }
-
-    /// Depth-first search for the first element whose `subrole` or `title`
-    /// attribute equals the needle.
-    private static func findElement(_ root: AXUIElement,
-                                    subrole: String? = nil,
-                                    title: String? = nil,
-                                    maxDepth: Int) -> AXUIElement? {
-        if maxDepth < 0 { return nil }
-        if let subrole, axString(root, "AXSubrole") == subrole { return root }
-        if let title, axString(root, "AXTitle") == title { return root }
-        for child in axChildren(root) {
-            if let hit = findElement(child, subrole: subrole, title: title, maxDepth: maxDepth - 1) {
-                return hit
+        // Background playback: AXWindows can be empty while AXMainWindow is live.
+        for attribute in ["AXMainWindow", "AXFocusedWindow"] {
+            var window: CFTypeRef?
+            if AXUIElementCopyAttributeValue(app, attribute as CFString, &window) == .success,
+               let window {
+                return window as! AXUIElement
             }
         }
         return nil

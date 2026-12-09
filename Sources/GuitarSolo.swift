@@ -9,6 +9,8 @@ final class GuitarSolo: NSObject {
     private static let styleKey = "PuppyGuitarist.Solo.Style"
     private static let volumeKey = "PuppyGuitarist.Solo.Volume"
     private static let followKey = "PuppyGuitarist.Solo.FollowNetease"
+    private static let chordKey = "PuppyGuitarist.Solo.Chords"
+    private static let modeKey = "PuppyGuitarist.Solo.Mode"
     private static let notes = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
 
     private enum Style: String, CaseIterable {
@@ -38,11 +40,30 @@ final class GuitarSolo: NSObject {
 
     var followEnabled: Bool { defaults.bool(forKey: Self.followKey) }
 
+    /// On by default: pressing several keys together strums a chord.
+    private var chordEnabled: Bool {
+        guard let value = defaults.object(forKey: Self.chordKey) as? Bool else { return true }
+        return value
+    }
+
+    /// Keys currently held down, used to detect a simultaneous press.
+    private var pressedKeys: Set<PhysicalKey> = []
+    private var lastKeyDownAt: TimeInterval = 0
+
     private(set) var currentTrack: NeteaseFollow.Track?
 
     private static let followOn = L("跟随网易云曲调", "Follow NetEase Key", "Следить за NetEase")
     private static let following = L("正在跟随 · ", "Following · ", "Слежу · ")
     private static let followHint = L("读取网易云播放条需要「辅助功能」权限", "Reading the NetEase playbar needs Accessibility permission", "Для чтения панели NetEase нужен доступ к «Особым возможностям»")
+    private static let toastFollowOn = L("🎵 已开启跟随 · 正在识别", "🎵 Following on · detecting", "🎵 Слежу · определяю")
+    private static let toastFollowOff = L("🎵 已关闭跟随", "🎵 Following off", "🎵 Слежение выкл.")
+    private static let followOffHint = L("未开启 · 点击上方开关启用", "Off · flip the switch above", "Выкл. · включите переключатель выше")
+    private static let grantLapsed = L("授权已失效 · 系统设置里把 GuitarPuppy 关→开一次", "Grant lapsed · toggle GuitarPuppy off→on in Accessibility", "Разрешение слетело · выключите и включите GuitarPuppy в настройках")
+    private static let toastGrantLapsed = L("⚠️ 辅助功能授权失效，请重新打开一次开关", "⚠️ Accessibility grant lapsed, please re-toggle it", "⚠️ Разрешение слетело, включите заново")
+    private static let chordOn = L("多键和弦", "Multi-key Chords", "Аккорды по нескольким клавишам")
+    private static let chordHint = L("同时按 2–4 个键 → 三和弦 / 七和弦", "Hold 2–4 keys → triad / seventh chord", "2–4 клавиши → трезвучие / септаккорд")
+    private static let toastChordOn = L("🎸 多键和弦已开启", "🎸 Multi-key chords on", "🎸 Аккорды включены")
+    private static let toastChordOff = L("🎸 多键和弦已关闭", "🎸 Multi-key chords off", "🎸 Аккорды выключены")
 
     /// Injected by AppDelegate: shows a floating pill above the pet's head.
     var showToast: ((String) -> Void)?
@@ -91,12 +112,20 @@ final class GuitarSolo: NSObject {
     // MARK: - NetEase follow
 
     private func startFollowing() {
-        guard NeteaseFollow.shared.isFollowing == false else {
-            if NeteaseFollow.shared.isFollowing { NeteaseFollow.shared.onTrackChanged = handleTrack }
-            return
-        }
         NeteaseFollow.shared.onTrackChanged = handleTrack
+        guard !NeteaseFollow.shared.isFollowing else { return }
         NeteaseFollow.shared.start()
+    }
+
+    /// Called at launch: if the user left "follow NetEase" on, resume the poll
+    /// without waiting for a keystroke or a menu click. Silent when the
+    /// Accessibility grant is missing (the menu switch will prompt instead).
+    func restoreFollowing() {
+        let trusted = AXIsProcessTrusted()
+        NSLog("[GuitarPuppy][Follow] restore: enabled=\(followEnabled) trusted=\(trusted)")
+        UserDefaults.standard.set("enabled=\(followEnabled) trusted=\(trusted)", forKey: "PuppyGuitarist.Follow.Launch")
+        guard followEnabled, trusted else { return }
+        startFollowing()
     }
 
     private func stopFollowing() {
@@ -105,6 +134,9 @@ final class GuitarSolo: NSObject {
     }
 
     private func handleTrack(_ track: NeteaseFollow.Track?) {
+        let label = track.map { "\($0.title) · \($0.artist)" } ?? ""
+        NSLog("[GuitarPuppy][Follow] track: \(label.isEmpty ? "nil" : label)")
+        UserDefaults.standard.set(label, forKey: "PuppyGuitarist.Follow.LastTrack")
         currentTrack = track
         guard let track, !track.title.isEmpty else {
             lastAnnouncedSignature = ""
@@ -127,6 +159,7 @@ final class GuitarSolo: NSObject {
             guard let self else { return }
             guard let resolved = result else { return }
             self.defaults.set(resolved.tonic, forKey: Self.tonicKey)
+            self.defaults.set(resolved.mode, forKey: Self.modeKey)
             let modeTitle = resolved.mode == "minor" ? self.resolveModes[1] : self.resolveModes[0]
             self.announce("\(Self.toastResolved) \(Self.notes[resolved.tonic]) \(modeTitle)")
         }
@@ -136,22 +169,76 @@ final class GuitarSolo: NSObject {
         showToast?(text)
     }
 
+    @objc private func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func toggleChords() {
+        let next = !chordEnabled
+        defaults.set(next, forKey: Self.chordKey)
+        pressedKeys.removeAll()
+        announce(next ? Self.toastChordOn : Self.toastChordOff)
+    }
+
     @objc private func toggleFollow() {
         if followEnabled {
-            defaults.set(false, forKey: Self.followKey)
-            stopFollowing()
-        } else {
-            guard NeteaseFollow.shared.ensureAccessibility() else {
-                let alert = NSAlert()
-                alert.messageText = L("需要「辅助功能」权限", "Accessibility Permission Needed", "Нужен доступ к «Особым возможностям»")
-                alert.informativeText = L("请在系统设置 > 隐私与安全性 > 辅助功能中允许 GuitarPuppy，然后重新打开此开关。",
-                                         "Allow GuitarPuppy in System Settings > Privacy & Security > Accessibility, then flip this switch again.",
-                                         "Разрешите GuitarPuppy в Системных настройках > Конфиденциальность и безопасность > Особые возможности, затем повторите.")
-                alert.runModal()
+            // After a rebuild the ad-hoc signature changes and macOS drops the
+            // Accessibility grant. Don't silently switch the feature off —
+            // point the user at the setting they need to refresh.
+            guard AXIsProcessTrusted() else {
+                announce(Self.toastGrantLapsed)
+                openAccessibilitySettings()
                 return
             }
-            defaults.set(true, forKey: Self.followKey)
-            startFollowing()
+            defaults.set(false, forKey: Self.followKey)
+            stopFollowing()
+            announce(Self.toastFollowOff)
+            return
+        }
+        guard NeteaseFollow.shared.ensureAccessibility() else {
+            let alert = NSAlert()
+            alert.messageText = L("需要「辅助功能」权限", "Accessibility Permission Needed", "Нужен доступ к «Особым возможностям»")
+            alert.informativeText = L("请在系统设置 > 隐私与安全性 > 辅助功能中允许 GuitarPuppy，然后重新打开此开关。",
+                                     "Allow GuitarPuppy in System Settings > Privacy & Security > Accessibility, then flip this switch again.",
+                                     "Разрешите GuitarPuppy в Системных настройках > Конфиденциальность и безопасность > Особые возможности, затем повторите.")
+            alert.runModal()
+            return
+        }
+        defaults.set(true, forKey: Self.followKey)
+        startFollowing()
+        announce(Self.toastFollowOn)
+        // If nothing was detected after a few polls, tell the user exactly
+        // where the chain stopped instead of leaving them guessing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.followEnabled, self.currentTrack == nil else { return }
+            self.announce(self.statusText())
+        }
+    }
+
+    /// Human-readable follow state shown as a separate (non-clickable) menu
+    /// row, plus used as the diagnostic toast.
+    private func statusText() -> String {
+        if !followEnabled { return Self.followOffHint }
+        guard AXIsProcessTrusted() else { return Self.grantLapsed }
+        if let track = currentTrack {
+            return Self.following + (track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)")
+        }
+        switch NeteaseFollow.lastStatus {
+        case .ok:
+            return L("正在识别…", "Detecting…", "Определение…")
+        case .noApp:
+            return L("未检测到网易云音乐在运行", "NetEase Cloud Music isn't running", "NetEase Music не запущен")
+        case .noWindow:
+            return L("读不到网易云窗口（窗口已收起？）", "Can't read the NetEase window (collapsed?)", "Окно NetEase недоступно")
+        case .noPlaybar:
+            return L("没找到播放条 · 请打开网易云主窗口", "Playbar not found · open the NetEase window", "Панель воспроизведения не найдена")
+        case .noTitle:
+            return L("播放条里没读到歌名", "No song title in the playbar", "Название трека не найдено")
+        case .notTrusted:
+            return Self.followHint
         }
     }
 
@@ -167,9 +254,32 @@ final class GuitarSolo: NSObject {
         default:
             guard key.rawValue.utf8.count == 1 else { return true }
         }
-        guard prepare(),
-              let note = melody?.next(at: CACurrentMediaTime(), tonic: tonic, style: style.rawValue, accent: key == .enter),
-              sound?.play(note, pickup: pickup, amp: amp, volume: Float(volume) / 100) == true else { return false }
+
+        let now = CACurrentMediaTime()
+        // Guard against a missed keyUp (InputEngine's stuck-key cleanup is
+        // silent): anything older than 300 ms is no longer "held together".
+        if now - lastKeyDownAt > 0.3 { pressedKeys.removeAll() }
+        // A simultaneous press = a key is still physically held and this one
+        // lands within 110 ms. Ordinary typing releases each key first, so it
+        // keeps playing single notes with zero added latency.
+        let simultaneous = chordEnabled && !pressedKeys.isEmpty
+            && (now - lastKeyDownAt) < 0.11
+        lastKeyDownAt = now
+        pressedKeys.insert(key)
+
+        guard prepare() else { return false }
+        let played: Bool
+        if simultaneous {
+            played = playChord(count: min(pressedKeys.count, 4))
+        } else {
+            guard let note = melody?.next(at: now, tonic: tonic,
+                                          style: style.rawValue,
+                                          accent: key == .enter),
+                  sound?.play(note, pickup: pickup, amp: amp,
+                              volume: Float(volume) / 100) == true else { return false }
+            played = true
+        }
+        guard played else { return false }
         if let idle { idle.fireDate = Date(timeIntervalSinceNow: 2) }
         else {
             idle = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
@@ -179,9 +289,41 @@ final class GuitarSolo: NSObject {
         return true
     }
 
+    /// Called on keyUp so we know which keys are genuinely still held.
+    func release(key: PhysicalKey) {
+        pressedKeys.remove(key)
+    }
+
+    private func playChord(count: Int) -> Bool {
+        sound?.playChord(chordNotes(count: count), pickup: pickup, amp: amp,
+                         volume: Float(volume) / 100) == true
+    }
+
+    /// Builds a chord in the current key. Blues/rock gets a dominant 7th,
+    /// major pentatonic follows the detected major/minor mode. 2 keys give a
+    /// triad, 3+ keys add the 7th. Root sits at C3+B (MIDI 48 + tonic).
+    private func chordNotes(count: Int) -> [GuitarSoloNote] {
+        let minor = defaults.string(forKey: Self.modeKey) == "minor"
+        let intervals: [Int]
+        switch style {
+        case .major: intervals = minor ? [0, 3, 7, 10] : [0, 4, 7, 11]
+        case .blues, .rock: intervals = [0, 4, 7, 10]
+        }
+        let voiceCount = min(max(count + 1, 3), 4)
+        let root = 48 + tonic
+        return (0..<voiceCount).map { index in
+            GuitarSoloNote(pitch: root + intervals[index],
+                           fromPitch: nil,
+                           velocity: index == 0 ? 0.9 : 0.78 - Float(index) * 0.05,
+                           articulation: .pick,
+                           rate: 6)
+        }
+    }
+
     func stop() {
         idle?.invalidate()
         idle = nil
+        pressedKeys.removeAll()
         sound?.stop()
     }
 
@@ -203,17 +345,25 @@ final class GuitarSolo: NSObject {
         }
         menu.addItem(submenu(L("乐句风格", "Phrase Style", "Стиль фраз"), styles))
 
-        let followItem = option(Self.followOn, #selector(toggleFollow), nil, selected: followEnabled)
-        let trackTitle: String
-        if let track = currentTrack {
-            trackTitle = Self.following + (track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)")
-        } else if followEnabled {
-            trackTitle = Self.followHint
-        } else {
-            trackTitle = L("未开启", "Off", "Выкл.")
+        // Keep the switch's title stable — a checkmark shows on/off. Overwriting
+        // it with a status string made it look like a label nobody could click.
+        menu.addItem(option(Self.followOn, #selector(toggleFollow), nil, selected: followEnabled))
+        let status = NSMenuItem(title: statusText(), action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        if followEnabled && !AXIsProcessTrusted() {
+            let fix = NSMenuItem(
+                title: L("前往辅助功能设置…", "Open Accessibility Settings…", "Открыть настройки доступа…"),
+                action: #selector(openAccessibilitySettings), keyEquivalent: "")
+            fix.target = self
+            menu.addItem(fix)
         }
-        followItem.title = trackTitle
-        menu.addItem(followItem)
+
+        menu.addItem(.separator())
+        menu.addItem(option(Self.chordOn, #selector(toggleChords), nil, selected: chordEnabled))
+        let chordStatus = NSMenuItem(title: Self.chordHint, action: nil, keyEquivalent: "")
+        chordStatus.isEnabled = false
+        menu.addItem(chordStatus)
 
         let volumes = NSMenu()
         for level in [25, 50, 75, 100] {

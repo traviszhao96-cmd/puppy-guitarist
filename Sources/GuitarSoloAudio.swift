@@ -53,19 +53,27 @@ private final class GuitarSoloVoices {
         var cursor = 0
         var release = 0
         var remaining = 0
+        var gain: Float = 1
     }
 
     private let lock = NSLock()
-    private var voices = [Voice?](repeating: nil, count: 4)
+    // Eight slots let a 4-note chord ring out while the next one starts.
+    private var voices = [Voice?](repeating: nil, count: 8)
     private var slot = 0
 
-    func strike(_ buffer: AVAudioPCMBuffer, release: Int) {
+    /// `cutPrevious` is true for a lead note (legato: fade the old note out),
+    /// false for the 2nd..nth voice of a chord so the notes stack instead of
+    /// chopping each other off.
+    func strike(_ buffer: AVAudioPCMBuffer, release: Int,
+                gain: Float = 1, cutPrevious: Bool = true) {
         lock.lock()
         defer { lock.unlock() }
-        let previous = (slot + voices.count - 1) % voices.count
-        voices[previous]?.release = release
-        voices[previous]?.remaining = release
-        voices[slot] = Voice(buffer: buffer)
+        if cutPrevious {
+            let previous = (slot + voices.count - 1) % voices.count
+            voices[previous]?.release = release
+            voices[previous]?.remaining = release
+        }
+        voices[slot] = Voice(buffer: buffer, gain: gain)
         slot = (slot + 1) % voices.count
     }
 
@@ -88,10 +96,13 @@ private final class GuitarSoloVoices {
             guard count > 0 else { continue }
             sounded = true
             if voice.release == 0 {
-                for frame in 0..<count { output[frame] += samples[voice.cursor + frame] }
+                for frame in 0..<count { output[frame] += samples[voice.cursor + frame] * voice.gain }
             } else {
                 let slope = 1 / Float(voice.release)
-                for frame in 0..<count { output[frame] += samples[voice.cursor + frame] * Float(voice.remaining - frame) * slope }
+                for frame in 0..<count {
+                    output[frame] += samples[voice.cursor + frame]
+                        * Float(voice.remaining - frame) * slope * voice.gain
+                }
                 voice.remaining -= count
             }
             voice.cursor += count
@@ -203,21 +214,53 @@ final class GuitarSoloSound {
         }.sorted { $0.pitch < $1.pitch }
     }
 
+    private func chooseTake(for note: GuitarSoloNote) -> (Zone, Take)? {
+        guard let zone = zones.min(by: { abs($0.pitch - note.pitch) < abs($1.pitch - note.pitch) }) else {
+            return nil
+        }
+        let soft = note.velocity < 0.75 || note.articulation == .hammerOn
+        let take = (soft ? zone.soft : nil)
+            ?? (index.isMultiple(of: 2) ? nil : zone.alternate)
+            ?? zone.picked
+        return (zone, take)
+    }
+
     @discardableResult func play(_ note: GuitarSoloNote, pickup: Pickup, amp: Amp, volume: Float) -> Bool {
         guard prepare(pickup: pickup, amp: amp),
-              let zone = zones.min(by: { abs($0.pitch - note.pitch) < abs($1.pitch - note.pitch) }) else { return false }
+              let (zone, take) = chooseTake(for: note) else { return false }
         engine.mainMixerNode.outputVolume = volume
         if !engine.isRunning {
             do { try engine.start() } catch { return false }
         }
-
-        let soft = note.velocity < 0.75 || note.articulation == .hammerOn
-        let take = (soft ? zone.soft : nil) ?? (index.isMultiple(of: 2) ? nil : zone.alternate) ?? zone.picked
         guard let buffer = render(note, from: take, samplePitch: zone.pitch) else { return false }
         index &+= 1
         let release = note.rate >= 8 ? 0.035 : 0.065
         voices.strike(buffer, release: Int(format.sampleRate * release))
         return true
+    }
+
+    /// Strikes several notes at once. Each voice gets a lower gain so a
+    /// stacked chord doesn't clip the mixer; only the first voice fades out
+    /// whatever was ringing before.
+    @discardableResult func playChord(_ notes: [GuitarSoloNote], pickup: Pickup,
+                                      amp: Amp, volume: Float) -> Bool {
+        guard !notes.isEmpty, prepare(pickup: pickup, amp: amp) else { return false }
+        engine.mainMixerNode.outputVolume = volume
+        if !engine.isRunning {
+            do { try engine.start() } catch { return false }
+        }
+        let gain = min(1, 1.5 / Float(notes.count))
+        var played = false
+        for (position, note) in notes.enumerated() {
+            guard let (zone, take) = chooseTake(for: note),
+                  let buffer = render(note, from: take, samplePitch: zone.pitch) else { continue }
+            index &+= 1
+            let release = note.rate >= 8 ? 0.035 : 0.065
+            voices.strike(buffer, release: Int(format.sampleRate * release),
+                          gain: gain, cutPrevious: position == 0)
+            played = true
+        }
+        return played
     }
 
     func stop() {
