@@ -18,16 +18,22 @@ final class TrackResolver {
     private static let baseHz: [Double] = [16.35, 17.31, 18.35, 19.45, 20.60, 21.83, 23.12, 24.50, 25.96, 27.50, 29.13, 30.87]
     private static let octaves: [Double] = [2.0, 4.0, 8.0, 16.0]
 
+    /// A resolved key: tonic 0-11 plus "major"/"minor".
+    struct ResolvedKey {
+        let tonic: Int
+        let mode: String
+    }
+
     private let lock = NSLock()
     private var inflight: String?
-    private var pending: [(String, (Int?) -> Void)] = []
-    /// Cache of "title|artist" -> tonic so a repeated track resolves instantly.
-    private var cache: [String: Int] = [:]
+    private var pending: [(String, (ResolvedKey?) -> Void)] = []
+    /// Cache of "title|artist" -> resolved key so a repeated track resolves instantly.
+    private var cache: [String: ResolvedKey] = [:]
 
-    /// Resolves into a tonic 0-11. Asynchronous; the completion runs on the
+    /// Resolves into a tonic + mode. Asynchronous; the completion runs on the
     /// main thread. A nil result means "keep the current key".
     func resolveTonic(title: String, artist: String, duration: Int?,
-                      completion: @escaping (Int?) -> Void) {
+                      completion: @escaping (ResolvedKey?) -> Void) {
         let key = "\(Self.clean(title))|\(Self.clean(artist))"
         lock.lock()
         if let cached = cache[key] {
@@ -45,23 +51,23 @@ final class TrackResolver {
         inflight = key
         lock.unlock()
 
-        resolveNow(key: key, title: title, artist: artist, duration: duration) { [weak self] tonic in
+        resolveNow(key: key, title: title, artist: artist, duration: duration) { [weak self] result in
             guard let self else { return }
             self.lock.lock()
-            if let tonic { self.cache[key] = tonic }
+            if let result { self.cache[key] = result }
             self.inflight = nil
             let sameKeyHandlers = self.pending.filter { $0.0 == key }
             self.pending.removeAll()
             self.lock.unlock()
             DispatchQueue.main.async {
-                completion(tonic)
-                for handler in sameKeyHandlers { handler.1(tonic) }
+                completion(result)
+                for handler in sameKeyHandlers { handler.1(result) }
             }
         }
     }
 
     private func resolveNow(key: String, title: String, artist: String, duration: Int?,
-                            completion: @escaping (Int?) -> Void) {
+                            completion: @escaping (ResolvedKey?) -> Void) {
         let queue = DispatchQueue.global(qos: .userInitiated)
         let group = DispatchGroup()
         let candidatesLock = NSLock()
@@ -96,14 +102,14 @@ final class TrackResolver {
             var request = URLRequest(url: url, timeoutInterval: Self.timeout)
             request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
             URLSession.shared.dataTask(with: request) { data, _, _ in
-                var result: (Int, String)?
+                var result: ResolvedKey?
                 if let data {
-                    if let wav = Self.decodePreview(data) {
-                        result = Self.keyFromSamples(wav.samples, sampleRate: wav.sampleRate)
+                    if let wav = Self.decodePreview(data),
+                       let (tonic, mode) = Self.keyFromSamples(wav.samples, sampleRate: wav.sampleRate) {
+                        result = ResolvedKey(tonic: tonic, mode: mode)
                     }
                 }
-                let tonic = result?.0
-                DispatchQueue.main.async { completion(tonic) }
+                DispatchQueue.main.async { completion(result) }
             }.resume()
         }
     }

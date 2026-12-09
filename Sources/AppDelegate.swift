@@ -321,6 +321,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Shows a floating toast pill above the pet's head (used by the hourly
+    /// chime and the NetEase now-playing announcement).
+    func showToast(text: String) {
+        guard let overlayWindow, isPetVisible, !screensAsleep, !hiddenByFullscreen else { return }
+        overlayWindow.catView.showToast(text: text)
+        wakeToActive(immediateRedraw: true)
+    }
+
     private func configureRenderTimer(for cadence: RenderCadence) {
         guard cadence != renderCadence || (cadence != .paused && renderTimer == nil) else { return }
         renderTimer?.invalidate()
@@ -811,6 +819,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         amplifierItem.submenu = amplifierMenu
         guitarMenu.addItem(amplifierItem)
         guitarMenu.addItem(.separator())
+        if GuitarSolo.shared.showToast == nil {
+            GuitarSolo.shared.showToast = { [weak self] text in
+                self?.showToast(text: text)
+            }
+        }
         guitarMenu.addItem(GuitarSolo.shared.menuItem())
         guitarItem.submenu = guitarMenu
         menu.addItem(guitarItem)

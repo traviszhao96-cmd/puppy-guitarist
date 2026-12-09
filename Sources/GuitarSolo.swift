@@ -44,6 +44,20 @@ final class GuitarSolo: NSObject {
     private static let following = L("正在跟随 · ", "Following · ", "Слежу · ")
     private static let followHint = L("读取网易云播放条需要「辅助功能」权限", "Reading the NetEase playbar needs Accessibility permission", "Для чтения панели NetEase нужен доступ к «Особым возможностям»")
 
+    /// Injected by AppDelegate: shows a floating pill above the pet's head.
+    var showToast: ((String) -> Void)?
+
+    private static let toastTrack = L("🎵 正在播放", "🎵 Now playing", "🎵 Играет")
+    private static let toastResolved = L("🎸 调式已锁定", "🎸 Key locked", "🎸 Лад определён")
+    private static let toastResolving = L("🔍 识别中", "🔍 Detecting", "🔍 Определение")
+
+    /// Last track identity we announced, so a re-resolve of the same song
+    /// doesn't re-announce.
+    private var lastAnnouncedSignature = ""
+    /// Whether we already showed the "resolving" pill for the current track.
+    private var resolvingShown = false
+    private let resolveModes = [L("大调", "Major", "Мажор"), L("小调", "Minor", "Минор")]
+
     private var style: Style { Style(rawValue: defaults.string(forKey: Self.styleKey) ?? "") ?? .blues }
     private var volume: Int { max(0, min(100, defaults.object(forKey: Self.volumeKey) as? Int ?? 50)) }
 
@@ -92,15 +106,34 @@ final class GuitarSolo: NSObject {
 
     private func handleTrack(_ track: NeteaseFollow.Track?) {
         currentTrack = track
-        guard let track, !track.title.isEmpty else { return }
-        // Resolve the key off the main thread; the resolver caches results.
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let resolver = TrackResolver()
-            resolver.resolveTonic(title: track.title, artist: track.artist, duration: track.duration) { [weak self] tonic in
-                guard let self, let tonic else { return }
-                self.defaults.set(tonic, forKey: Self.tonicKey)
-            }
+        guard let track, !track.title.isEmpty else {
+            lastAnnouncedSignature = ""
+            resolvingShown = false
+            return
         }
+        let signature = "\(track.title)|\(track.artist)"
+        // A brand-new song: announce what we heard, then work out the key.
+        if signature != lastAnnouncedSignature {
+            lastAnnouncedSignature = signature
+            resolvingShown = false
+        }
+        if !resolvingShown {
+            resolvingShown = true
+            announce("\(Self.toastTrack) \(track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)")")
+        }
+        // Resolve the key off the main thread; the resolver caches results.
+        let resolver = TrackResolver()
+        resolver.resolveTonic(title: track.title, artist: track.artist, duration: track.duration) { [weak self] result in
+            guard let self else { return }
+            guard let resolved = result else { return }
+            self.defaults.set(resolved.tonic, forKey: Self.tonicKey)
+            let modeTitle = resolved.mode == "minor" ? self.resolveModes[1] : self.resolveModes[0]
+            self.announce("\(Self.toastResolved) \(Self.notes[resolved.tonic]) \(modeTitle)")
+        }
+    }
+
+    private func announce(_ text: String) {
+        showToast?(text)
     }
 
     @objc private func toggleFollow() {
