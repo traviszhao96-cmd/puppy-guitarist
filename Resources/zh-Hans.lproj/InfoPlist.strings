@@ -1,0 +1,5 @@
+/* macOS 请求「输入监控」权限时显示。 */
+"NSInputMonitoringUsageDescription" = "GuitarPuppy 需要「输入监控」权限以在打字和玩游戏时实时接收全状态键盘与鼠标按键，所有输入仅用于本地驱动桌宠动画，绝不记录或上传任何内容。";
+
+/* macOS 请求「辅助功能」权限时显示。 */
+"NSAccessibilityUsageDescription" = "GuitarPuppy 需要「辅助功能」权限以读取网易云音乐正在播放的曲目，从而让打字独奏跟随歌曲调性。只读取播放条的曲名/歌手/时长，不读取其它任何窗口内容。";

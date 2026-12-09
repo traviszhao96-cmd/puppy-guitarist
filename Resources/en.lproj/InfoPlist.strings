@@ -1,0 +1,5 @@
+/* Shown by macOS when asking for Input Monitoring permission. */
+"NSInputMonitoringUsageDescription" = "GuitarPuppy needs Input Monitoring permission to see your keyboard and mouse presses while you type and play games. Input is only used locally to animate the desktop pet and is never recorded or uploaded.";
+
+/* Shown by macOS when asking for Accessibility permission. */
+"NSAccessibilityUsageDescription" = "GuitarPuppy needs Accessibility permission to read the track currently playing in NetEase Cloud Music, so the typing solo follows the song's key. It only reads the playbar's title, artist and duration — nothing else.";
